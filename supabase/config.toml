@@ -1,0 +1,7 @@
+project_id = "fejwwhqaijixvnurfxbx"
+
+[functions.stripe-webhook]
+verify_jwt = false
+
+[functions.ad-manager-ssv]
+verify_jwt = false

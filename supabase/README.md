@@ -1,27 +1,69 @@
-# Enable online play
+# Supabase server setup
 
-The static game can stay on GitHub Pages. Supabase supplies online accounts,
-private cloud saves, and a shared online-player list.
+The static game stays on GitHub Pages. Supabase provides accounts, cloud saves,
+the online-player list, and the server-owned coin wallet.
 
-1. Create a Supabase project.
-2. Open **SQL Editor** and run `supabase/schema.sql`.
-3. In **Project Settings → API**, copy the Project URL and the `anon`/publishable key.
-4. Put those two public values in `public/spill/supabase-config.js`.
-   Never use the `service_role` key in the browser.
-5. In **Authentication → URL Configuration**, add the deployed game URL to
-   **Site URL** and **Redirect URLs**. Add the local game URL too if testing locally.
-6. Publish the static site again. Players can then create accounts with email
-   and password, sign in on another device, and see the online-player directory.
-7. To use Apple, Facebook, or Google sign-in, enable each provider under
-   **Authentication → Sign In / Providers** and add that provider's OAuth
-   credentials in Supabase. Provider secrets belong only in the Supabase
-   dashboard, never in `public/spill/`.
+## Database
 
-## Current multiplayer boundary
+1. In Supabase, open **SQL Editor → New query**.
+2. Paste and run the complete `supabase/schema.sql` file. It is safe to rerun:
+   it keeps existing account saves and imports each player's old coin balance
+   into the new server wallet once.
+3. Check that the `player_wallets`, `coin_ledger`, `coin_packs`,
+   `coin_payment_orders`, and `rewarded_ad_sessions` tables exist.
 
-This first server connection provides account sign-in, cloud saves, and online
-presence. Existing property purchases, coins, auctions, and NPC bidding still
-run in the browser. They are not yet authoritative server transactions and
-should not be treated as cheat-proof shared competition. To make those features
-truly shared, their purchase/bid/reward actions must be moved into authenticated
-database functions before enabling cross-player trading or valuable rewards.
+The public browser key belongs in `public/spill/supabase-config.js`. Never put
+the Supabase `service_role` key, Stripe secret key, or webhook secret in public
+files or chat.
+
+## Deploy the server functions
+
+1. Create a Supabase **Access Token** in your Supabase account settings.
+2. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**.
+   Name it `SUPABASE_ACCESS_TOKEN`, then paste the access token there. Do not send
+   the token in chat.
+3. Open **Actions → Deploy Supabase functions → Run workflow**. This publishes
+   the server functions from `supabase/functions/`.
+4. In Supabase **Edge Functions → Secrets**, add:
+   - `GAME_URL`: `https://lukas140407.github.io/League-Of-Legends/kartspill.html`
+   - `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (test-mode values first)
+   - `GAM_AD_UNIT_PATH` when the Ad Manager rewarded unit is ready
+   - `GAM_SSV_PUBLIC_KEY_URL` only if Google gives you a different verifier-key URL
+5. In Stripe, create the webhook endpoint
+   `https://fejwwhqaijixvnurfxbx.supabase.co/functions/v1/stripe-webhook`
+   and subscribe to `checkout.session.completed` and
+   `checkout.session.async_payment_succeeded`. Copy its signing secret into
+   Supabase Edge Function Secrets.
+6. In Ad Manager, create a rewarded-web ad unit with a 10-coin reward and point
+   its signed SSV callback to
+   `https://fejwwhqaijixvnurfxbx.supabase.co/functions/v1/ad-manager-ssv`.
+   Map the callback's signed `custom_data`, `transaction_id`, `signature`, and
+   `key_id` values. The server rejects callbacks it cannot verify.
+
+Coin packs are seeded in `coin_packs`, but their `price_nok` values are
+intentionally blank until you choose prices. Set each price (whole NOK) in the
+Supabase SQL Editor before checkout can start. Keep Stripe in test mode while
+testing; only use live keys after Stripe and Apple Pay domain verification are
+complete. Apple Pay availability also depends on the player's device/browser.
+
+The Stripe Checkout page displays the payment methods enabled in your Stripe
+account. The game records the player's Kort / Stripe Link / Apple Pay choice as
+their preference; Stripe may still show another available method if the chosen
+one is not supported on that device.
+
+## Accounts and sign-in
+
+For email confirmation, set **Authentication → URL Configuration → Site URL**
+and **Redirect URLs** to the deployed game URL. Apple, Facebook, and Google
+also require their OAuth credentials in **Authentication → Sign In / Providers**.
+Those provider secrets belong only in Supabase.
+
+## Important boundary
+
+The new wallet, coin-pack payment credits, coin spending catalog, and rewarded-ad
+credits are server-owned and ledgered. Existing property/cash purchases,
+auctions, NPC behavior, rent calculation, and task eligibility still use client
+state. Those systems are not yet fully shared or cheat-proof. The current task
+reward catalog prevents duplicate claims, but server validation of task
+completion still needs to be moved over before treating all progression as
+authoritative multiplayer economy.

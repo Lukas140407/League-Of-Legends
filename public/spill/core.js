@@ -301,10 +301,16 @@ function taskStatus(task) {
   return taskProgress(task) >= task.goal ? 'ready' : 'open';
 }
 
-function claimTask(task) {
+async function claimTask(task) {
   if (taskStatus(task) !== 'ready') return;
+  const period = { tutorial: 'tutorial', day: 'daily', week: 'weekly', goal: 'goal', month: 'monthly' }[task.period];
+  if (onlineAccountActive() && NETWORK.walletReady) {
+    const reward = await claimOnlineCoinReward(`${period}_${task.id}`);
+    if (!reward.ok) return;
+  } else {
+    state.coins += task.coins;
+  }
   claimedList(task).push(task.id);
-  state.coins += task.coins;
   if (task.cash) receive(task.cash);
   periodData('month').done++;
 }
@@ -330,7 +336,10 @@ function eventRanking(key = periodKey('month'), score = eventScore()) {
 function closeEvent(data) {
   const rank = eventRanking(data.key, eventScore(data)).findIndex((e) => e.me) + 1;
   const reward = rank === 1 ? 300 : rank <= 3 ? 150 : 0;
-  state.coins += reward;
+  if (reward > 0) {
+    if (onlineAccountActive() && NETWORK.walletReady) void claimOnlineCoinReward('event_top3');
+    else state.coins += reward;
+  }
   notify('Arrangementet er over', `Du endte på #${rank}${reward ? ` og fikk ${reward} coins` : ''}.`);
 }
 

@@ -12,7 +12,10 @@ const videosToday = () => (state.videos.date === today() ? state.videos.count : 
 const rewardText = (r) => (r.coins ? `${r.coins} coins` : r.cash ? kr(r.cash) : 'Dobbel leie-booster');
 const notForSale = () => alert('Betaling er ikke koblet til ennå, så ingenting blir trukket eller levert.');
 
-function spend(cost) {
+async function spend(cost, sku, quantity = 1) {
+  if (onlineAccountActive() && NETWORK.walletReady) {
+    return (await spendOnlineCoins(sku, quantity)).ok;
+  }
   if (state.coins < cost) return false;
   state.coins -= cost;
   return true;
@@ -28,22 +31,8 @@ function stopVideo() {
 
 function watchVideo() {
   if (videosToday() >= VIDEOS_PER_DAY) return toast('Du har sett dagens videoer. Kom tilbake i morgen.');
-  const end = Date.now() + VIDEO_SECONDS * 1000;
-  $('video-time').textContent = `${VIDEO_SECONDS} s`;
-  $('video').hidden = false;
-  clearInterval(videoTimer);
-  videoTimer = setInterval(() => {
-    const seconds = Math.ceil((end - Date.now()) / 1000);
-    $('video-time').textContent = `${Math.max(0, seconds)} s`;
-    if (seconds > 0) return;
-    stopVideo();
-    const count = videosToday() + 1;
-    addStat('videos');
-    state.videos = { date: today(), count };
-    state.coins += VIDEO_COINS;
-    toast(`Du fikk ${VIDEO_COINS} coins.`);
-    changed();
-  }, 250);
+  if (onlineAccountActive()) return void startRewardedVideoAd();
+  toast('Logg inn på en nettkonto for å se en belønningsvideo.');
 }
 
 // Rekken brytes hvis man hopper over en dag
@@ -54,13 +43,19 @@ function rewardDay() {
   return state.lastDaily === yesterday.toDateString() ? state.streak % 7 : 0;
 }
 
-function claimReward() {
+async function claimReward() {
   if (state.lastDaily === today()) return;
   const day = rewardDay();
   const reward = REWARDS[day];
-  state.coins += (reward.coins ?? 0) + VIP_COINS * state.vip;
+  const serverWallet = onlineAccountActive() && NETWORK.walletReady;
+  if (serverWallet) {
+    const result = await claimOnlineCoinReward(`daily_reward_${day}`);
+    if (!result.ok) return;
+  } else {
+    state.coins += (reward.coins ?? 0) + VIP_COINS * state.vip;
+  }
   if (reward.cash) receive(reward.cash);
-  state.items.boost += reward.boost ?? 0;
+  if (!serverWallet) state.items.boost += reward.boost ?? 0;
   state.streak = day + 1;
   state.lastDaily = today();
   changed();
@@ -83,12 +78,17 @@ function openRewards() {
 
 // --- Inventar ---
 
-function useItem(key) {
+async function useItem(key) {
   const item = ITEMS[key];
   if (!state.items[key]) return;
   accrue();
-  state.items[key]--;
-  state[item.until] = Math.max(Date.now(), state[item.until]) + HOUR;
+  if (onlineAccountActive() && NETWORK.walletReady) {
+    const result = await consumeOnlineEntitlement(`item_${key}`);
+    if (!result.ok) return;
+  } else {
+    state.items[key]--;
+    state[item.until] = Math.max(Date.now(), state[item.until]) + HOUR;
+  }
   changed();
 }
 
@@ -208,10 +208,10 @@ function renderSkills() {
     'upgrades',
     Object.entries(PERKS).map(([key, perk]) => {
       const cost = perk.cost * (state.perks[key] + 1);
-      return row(perk.icon, `${perk.name} · nivå ${state.perks[key]}`, `${perk.desc}. ${perk.now()}`, [`${cost} 🪙`, () => {
+      return row(perk.icon, `${perk.name} · nivå ${state.perks[key]}`, `${perk.desc}. ${perk.now()}`, [`${cost} 🪙`, async () => {
         accrue();
-        if (!spend(cost)) return;
-        state.perks[key]++;
+        if (!await spend(cost, `perk_${key}`)) return;
+        if (!onlineAccountActive() || !NETWORK.walletReady) state.perks[key]++;
         addStat('perks');
         changed();
       }, state.coins < cost]);
@@ -244,10 +244,10 @@ function vipCard() {
   );
   if (state.vip < VIP_COSTS.length) {
     const cost = VIP_COSTS[state.vip];
-    node.append(button(`Bli ${VIP_NAMES[next]} · ${num(cost)} 🪙`, () => {
+    node.append(button(`Bli ${VIP_NAMES[next]} · ${num(cost)} 🪙`, async () => {
       accrue();
-      if (!spend(cost)) return;
-      state.vip = next;
+      if (!await spend(cost, 'vip_next')) return;
+      if (!onlineAccountActive() || !NETWORK.walletReady) state.vip = next;
       changed();
     }, state.coins < cost));
   }
@@ -267,10 +267,10 @@ function renderBank() {
   const manager = state.managerUntil > Date.now();
   const managerNode = actionBanner('green', '🧑‍💼', 'Inntektsforvalter',
     manager ? 'Samler inn leien for deg' : `Samler leien automatisk i 24 timer · ${MANAGER_COST} 🪙`,
-    () => {
+    async () => {
       accrue();
-      if (!spend(MANAGER_COST)) return;
-      state.managerUntil = Date.now() + MANAGER_MS;
+      if (!await spend(MANAGER_COST, 'manager_24h')) return;
+      if (!onlineAccountActive() || !NETWORK.walletReady) state.managerUntil = Date.now() + MANAGER_MS;
       collect();
       changed();
     }, manager || state.coins < MANAGER_COST);
@@ -284,9 +284,9 @@ function renderBank() {
   const video = actionBanner('orange', '🎬', `Gratis ${VIDEO_COINS} coins`, `${left}/${VIDEOS_PER_DAY} videoer igjen i dag`, watchVideo, left <= 0);
 
   const boosters = Object.entries(ITEMS).map(([key, item]) =>
-    row(item.icon, item.name, item.desc, [`${item.cost} 🪙`, () => {
-      if (!spend(item.cost)) return;
-      state.items[key]++;
+    row(item.icon, item.name, item.desc, [`${item.cost} 🪙`, async () => {
+      if (!await spend(item.cost, `item_${key}`)) return;
+      if (!onlineAccountActive() || !NETWORK.walletReady) state.items[key]++;
       changed();
     }, state.coins < item.cost]));
   const figures = FIGURES.map(([figure, cost]) => {
@@ -298,22 +298,28 @@ function renderBank() {
         changed();
       }, inUse]);
     }
-    return row(figure, 'Ny spillfigur', 'Vises på kartet', [`${cost} 🪙`, () => {
-      if (!spend(cost)) return;
-      state.figures.push(figure);
+    const sku = ({ '🚴': 'figure_bike', '🐕': 'figure_dog', '🦸': 'figure_hero', '🦄': 'figure_unicorn' })[figure];
+    return row(figure, 'Ny spillfigur', 'Vises på kartet', [`${cost} 🪙`, async () => {
+      if (!await spend(cost, sku)) return;
+      if (!onlineAccountActive() || !NETWORK.walletReady) state.figures.push(figure);
       changed();
     }, state.coins < cost]);
   });
 
   const coins = element('div', 'cards');
   coins.id = 'coin-packs';
-  coins.append(...COIN_PACKS.map(([amount, symbol]) => card(symbol, num(amount), 'coins', ['Kommer snart', notForSale])));
+  coins.append(...COIN_PACKS.map(([amount, symbol]) => {
+    const pack = NETWORK.wallet?.packs?.find((entry) => Number(entry.coins) === amount);
+    const detail = pack?.price_nok ? kr(pack.price_nok) : 'Pris settes i Stripe';
+    const canBuy = Boolean(pack?.price_nok && onlineAccountActive() && NETWORK.walletReady);
+    return card(symbol, num(amount), detail, ['Velg betaling', () => openCoinPayment(amount), !canBuy]);
+  }));
 
   const tickets = element('div', 'cards');
   tickets.append(...TICKETS.map(([hours, cost, color]) => {
-    const node = card('🎫', `${hours} timer`, `Du har ${state.tickets[hours]}`, [`${cost} 🪙`, () => {
-      if (!spend(cost)) return;
-      state.tickets[hours]++;
+    const node = card('🎫', `${hours} timer`, `Du har ${state.tickets[hours]}`, [`${cost} 🪙`, async () => {
+      if (!await spend(cost, `ticket_${hours}`)) return;
+      if (!onlineAccountActive() || !NETWORK.walletReady) state.tickets[hours]++;
       changed();
     }, state.coins < cost]);
     node.style.borderColor = color;
@@ -335,6 +341,20 @@ function renderBank() {
   ]);
 }
 
+function openCoinPayment(amount) {
+  const pack = NETWORK.wallet?.packs?.find((entry) => Number(entry.coins) === amount);
+  if (!pack?.price_nok) return toast('Prisen for denne pakken er ikke satt ennå.');
+  sheet(`Kjøp ${num(amount)} coins`, (body) => {
+    body.append(
+      element('p', 'note', `Pris: ${kr(pack.price_nok)}. Betalingen behandles sikkert av Stripe.`),
+      element('p', 'note', 'Apple Pay vises bare på støttede enheter og nettlesere.'),
+      button('Kort', () => { closeSheet(); void startCoinCheckout(amount, 'card'); }),
+      button('Stripe Link', () => { closeSheet(); void startCoinCheckout(amount, 'stripe_link'); }, false, 'dark'),
+      button('Apple Pay', () => { closeSheet(); void startCoinCheckout(amount, 'apple_pay'); }, false, 'outline'),
+    );
+  });
+}
+
 function renderOffers() {
   const info = season();
   const bought = state.eventBought[info.key] ?? 0;
@@ -345,11 +365,13 @@ function renderOffers() {
     element('span', '', '1 × Dobbel leie og 1 × 10-timers billett'),
     countdown(info.endsAt, 'Slutter om '),
     element('small', '', `${2 - bought} kjøp igjen`),
-    button('100 🪙', () => {
-      if (bought >= 2 || !spend(100)) return;
-      state.items.boost++;
-      state.tickets[10]++;
-      state.eventBought[info.key] = bought + 1;
+    button('100 🪙', async () => {
+      if (bought >= 2 || !await spend(100, 'event_offer')) return;
+      if (!onlineAccountActive() || !NETWORK.walletReady) {
+        state.items.boost++;
+        state.tickets[10]++;
+        state.eventBought[info.key] = bought + 1;
+      }
       changed();
     }, bought >= 2 || state.coins < 100),
   );
@@ -379,8 +401,8 @@ function taskCard(task) {
   const foot = element('div', 'task-foot');
   foot.append(
     element('span', 'grow', `${reward} · ${num(done)} av ${num(task.goal)}`),
-    button(status === 'claimed' ? 'Hentet ✓' : 'Hent', () => {
-      claimTask(task);
+    button(status === 'claimed' ? 'Hentet ✓' : 'Hent', async () => {
+      await claimTask(task);
       changed();
     }, status !== 'ready'),
   );
@@ -398,12 +420,17 @@ function monthlyCard() {
     element('span', '', `Oppgaver ${Math.min(data.done, MONTHLY_GOAL)}/${MONTHLY_GOAL}`),
     bar(data.done / MONTHLY_GOAL, 'gold'),
     element('small', '', 'Belønning: 200 coins, 1 × Dobbel leie og 1 × 24-timers billett'),
-    button(claimed ? 'Hentet ✓' : 'Hent belønning', () => {
+    button(claimed ? 'Hentet ✓' : 'Hent belønning', async () => {
       if (claimed || data.done < MONTHLY_GOAL) return;
+      if (onlineAccountActive() && NETWORK.walletReady) {
+        const result = await claimOnlineCoinReward('monthly_quest');
+        if (!result.ok) return;
+      } else {
+        state.coins += 200;
+        state.items.boost++;
+        state.tickets[24]++;
+      }
       data.claimed.push('monthly');
-      state.coins += 200;
-      state.items.boost++;
-      state.tickets[24]++;
       changed();
     }, claimed || data.done < MONTHLY_GOAL),
   );
@@ -467,8 +494,13 @@ RENDER.friends = () => {
       } else {
         return toast('Deling støttes ikke i denne nettleseren.');
       }
-      state.invitesSent = sent + 1;
-      state.coins += INVITE_REWARD;
+      if (onlineAccountActive() && NETWORK.walletReady) {
+        const reward = await claimOnlineInviteReward();
+        if (!reward.ok) return;
+      } else {
+        state.invitesSent = sent + 1;
+        state.coins += INVITE_REWARD;
+      }
       save();
       toast(`Invitasjon sendt · +${INVITE_REWARD} coins`);
       renderPage();

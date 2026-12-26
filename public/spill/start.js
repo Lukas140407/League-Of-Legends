@@ -119,11 +119,11 @@ function setupShell() {
     changed();
   };
   $('tile-video').onclick = watchVideo;
-  $('tile-boost').onclick = () => {
+  $('tile-boost').onclick = async () => {
     if (state.halfBoostUntil > Date.now()) return toast('Boosten er allerede aktiv.');
     accrue();
-    if (!spend(BOOST50_COST)) return toast(`Boosten koster ${BOOST50_COST} coins.`);
-    state.halfBoostUntil = Date.now() + BOOST50_MS;
+    if (!await spend(BOOST50_COST, 'boost_half')) return toast(`Boosten koster ${BOOST50_COST} coins.`);
+    if (!onlineAccountActive() || !NETWORK.walletReady) state.halfBoostUntil = Date.now() + BOOST50_MS;
     changed();
   };
   $('rank-card').onclick = openEvent;

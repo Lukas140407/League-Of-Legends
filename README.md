@@ -42,13 +42,13 @@ Koden ligger i `public/spill/`:
 - `pages.js`: Dashboard, Shop, Oppgaver, Kontinenter, Om og profil.
 - `start.js`: loading, innlogging, cookies og oppstart.
 - `i18n.js`: språkvelger og oversettelser.
-- `network.js`: Supabase-innlogging, skylagring og online-spillerliste.
+- `network.js`: Supabase-innlogging, skylagring, server-wallet, betaling og belønningsvideoer.
 
-Uten Supabase-oppsett lagres fremgangen bare i nettleseren, og motspillerne er datastyrte. Supabase kan kobles til for spillerkontoer, skylagring og en oversikt over aktive spillere. Apple/Facebook/Google-knappene krever at OAuth-leverandørene settes opp i Supabase. Betaling og ekte reklamevideoer er ikke koblet til.
+Supabase brukes til spillerkontoer, skylagring, online-spillerliste og en serverstyrt coin-wallet. Ekte betaling og belønningsvideo krever at Edge Functions og Stripe/Google Ad Manager settes opp. Apple/Facebook/Google-knappene krever egne OAuth-legitimasjoner.
 
 ### Online-server
 
-Følg [oppsettet for Supabase](supabase/README.md): kjør `supabase/schema.sql`, og legg prosjektets URL og offentlige anon key i `public/spill/supabase-config.js`. Ikke bruk `service_role`-nøkkelen i klienten. Uten disse verdiene fungerer spillet videre lokalt, mens online-kontoene er deaktivert.
+Følg [oppsettet for Supabase](supabase/README.md): kjør `supabase/schema.sql` på nytt for server-wallet-tabellene, deploy Edge Functions, og sett priser og leverandørnøkler i Supabase. `service_role`, Stripe-hemmeligheter og webhook-nøkler må bare ligge på serveren. Eiendomskjøp, cash, auksjoner, leieberegning og deler av oppgavefremgangen bruker fortsatt klienttilstand; se begrensningene i Supabase-oppsettet.
 
 ### Språk
 

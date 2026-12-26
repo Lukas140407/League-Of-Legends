@@ -140,7 +140,11 @@ function addShares(p, share) {
   // Coins og oppgaver teller bare første gang, så de ikke kan hentes ved å selge og kjøpe igjen
   if (!state.rewarded[id]) {
     state.rewarded[id] = true;
-    state.coins += 10;
+    if (onlineAccountActive() && NETWORK.walletReady) {
+      void claimOnlineCoinReward('first_property');
+    } else {
+      state.coins += 10;
+    }
     addStat('bought');
   }
   regionAt(coords).then((region) => {
@@ -209,24 +213,28 @@ function openBuy(id) {
   });
 }
 
-function upgradeProperty(id) {
+async function upgradeProperty(id) {
   const p = state.owned[id];
   if (!p || p.level >= 5 || state.money < upgradePrice(p)) return;
   accrue();
   state.money -= upgradePrice(p);
   p.level++;
-  state.coins += 5;
+  if (onlineAccountActive() && NETWORK.walletReady) {
+    await claimOnlineCoinReward('property_upgrade');
+  } else {
+    state.coins += 5;
+  }
   changed();
 }
 
-function finishPaperwork() {
+async function finishPaperwork() {
   const waiting = pendingList();
   const cost = waiting.length * 2;
   if (!waiting.length) return toast('Ingen papirer venter.');
   if (state.coins < cost) return toast(`Det koster ${cost} coins å fullføre nå.`);
   if (!confirm(`Fullføre alt papirarbeid for ${cost} coins?`)) return;
   accrue();
-  state.coins -= cost;
+  if (!await spend(cost, 'paperwork', waiting.length)) return;
   for (const p of waiting) p.readyAt = Date.now();
   changed();
 }
@@ -582,18 +590,23 @@ function openSend(id) {
   });
 }
 
-function useTicket(id, hours) {
+async function useTicket(id, hours) {
   const agent = state.agents.find((a) => a.id === id);
   if (!state.tickets[hours] || agent.arriveAt <= Date.now()) return;
-  state.tickets[hours]--;
+  if (onlineAccountActive() && NETWORK.walletReady) {
+    const result = await consumeOnlineEntitlement(`ticket_${hours}`);
+    if (!result.ok) return;
+  } else {
+    state.tickets[hours]--;
+  }
   agent.arriveAt -= hours * HOUR;
   processAgents();
   changed();
 }
 
-function hireAgent() {
+async function hireAgent() {
   if (state.agents.length >= MAX_AGENTS || state.coins < AGENT_COST) return;
-  state.coins -= AGENT_COST;
+  if (!await spend(AGENT_COST, 'agent')) return;
   const index = state.agents.length;
   state.agents.push({ id: `a${index + 1}`, name: AGENT_NAMES[index], place: '', coords: null, arriveAt: 0, announced: true });
   changed();

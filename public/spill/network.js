@@ -8,6 +8,11 @@ const NETWORK = {
   user: null,
   saveTimer: 0,
   presenceTimer: 0,
+  wallet: null,
+  walletReady: false,
+  lastSaveSignature: '',
+  adSubscription: null,
+  walletSubscription: null,
 };
 
 function networkConfigured() {
@@ -197,18 +202,46 @@ async function connectOnlinePlayer(user, requestedName = '') {
   state.loggedIn = true;
   state.cookies = Boolean(localCookieConsent);
 
+  const walletLoaded = await refreshWallet(true);
   await touchOnlinePresence();
   clearInterval(NETWORK.presenceTimer);
   NETWORK.presenceTimer = setInterval(() => void touchOnlinePresence(), 45_000);
+  if (NETWORK.walletSubscription) await NETWORK.client.removeChannel(NETWORK.walletSubscription);
+  NETWORK.walletSubscription = NETWORK.client
+    .channel(`wallet-${user.id}`)
+    .on('postgres_changes', {
+      event: 'UPDATE',
+      schema: 'public',
+      table: 'player_wallets',
+      filter: `user_id=eq.${user.id}`,
+    }, (payload) => {
+      applyWallet(payload.new);
+      updateLive();
+      if (view.page === 'shop') renderPage();
+    })
+    .subscribe();
   networkMessage('Tilkoblet spillserveren.');
   applySettings();
   enterGame();
   if (!remote?.save_data) queueOnlineSave();
+  if (!walletLoaded) toast('Server-wallet er ikke satt opp ennå. Coins lagres lokalt foreløpig.');
+  const paymentResult = new URLSearchParams(location.search).get('coin_purchase');
+  if (paymentResult === 'success') {
+    toast('Stripe fullførte betalingen. Coins oppdateres straks.');
+    history.replaceState(null, '', `${location.pathname}${location.hash}`);
+  } else if (paymentResult === 'cancelled') {
+    toast('Betalingen ble avbrutt.');
+    history.replaceState(null, '', `${location.pathname}${location.hash}`);
+  }
 }
 
 async function signOutOnline() {
   clearInterval(NETWORK.presenceTimer);
   NETWORK.presenceTimer = 0;
+  if (NETWORK.walletSubscription) {
+    await NETWORK.client?.removeChannel(NETWORK.walletSubscription);
+    NETWORK.walletSubscription = null;
+  }
   if (!NETWORK.client) return;
   const { error } = await NETWORK.client.auth.signOut();
   if (error) networkMessage('Kunne ikke logge ut nettkontoen.');
@@ -220,12 +253,22 @@ function queueOnlineSave() {
   NETWORK.saveTimer = setTimeout(async () => {
     NETWORK.saveTimer = 0;
     const saveData = { ...state, loggedIn: false, cookies: false };
+    if (NETWORK.walletReady) {
+      for (const key of ['coins', 'perks', 'items', 'tickets', 'vip', 'managerUntil', 'halfBoostUntil', 'boostUntil', 'reachUntil']) {
+        delete saveData[key];
+      }
+    }
+    const signatureData = { ...saveData };
+    delete signatureData.savedAt;
+    const signature = JSON.stringify(signatureData);
+    if (signature === NETWORK.lastSaveSignature) return;
+    NETWORK.lastSaveSignature = signature;
     const { error } = await NETWORK.client.from('game_saves').upsert(
       { user_id: NETWORK.user.id, save_data: saveData },
       { onConflict: 'user_id' },
     );
     if (error) networkMessage('Skylagring feilet. Kontroller tilkoblingen.');
-  }, 2500);
+  }, 10_000);
 }
 
 async function touchOnlinePresence() {
@@ -248,4 +291,226 @@ async function fetchOnlinePlayers() {
 
 function onlineAccountActive() {
   return Boolean(NETWORK.client && NETWORK.user);
+}
+
+function applyWallet(wallet) {
+  NETWORK.wallet = { ...(NETWORK.wallet ?? {}), ...wallet };
+  NETWORK.walletReady = true;
+  state.coins = Number(wallet.coins ?? 0);
+  if (Number.isFinite(Number(wallet.invites_claimed))) {
+    state.invitesSent = Number(wallet.invites_claimed);
+  }
+  applyServerEntitlements(wallet.entitlements ?? {});
+}
+
+function applyServerEntitlements(entitlements) {
+  state.perks = { ...state.perks, ...(entitlements.perks ?? {}) };
+  state.items = { ...state.items, ...(entitlements.items ?? {}) };
+  state.tickets = { ...state.tickets, ...(entitlements.tickets ?? {}) };
+  if (Number.isFinite(Number(entitlements.vip))) state.vip = Number(entitlements.vip);
+  for (const key of ['managerUntil', 'halfBoostUntil', 'boostUntil', 'reachUntil']) {
+    if (Number.isFinite(Number(entitlements[key]))) state[key] = Number(entitlements[key]);
+  }
+  if (Array.isArray(entitlements.figures) && entitlements.figures.length) state.figures = entitlements.figures;
+  state.eventBought = { ...state.eventBought };
+  for (const [key, count] of Object.entries(entitlements)) {
+    if (key.startsWith('eventBought_')) state.eventBought[key.slice('eventBought_'.length)] = Number(count);
+  }
+}
+
+async function refreshWallet(silent = false) {
+  if (!NETWORK.client || !NETWORK.user) return null;
+  const { data: ensured, error: walletError } = await NETWORK.client.rpc('ensure_player_wallet');
+  if (walletError) {
+    if (!silent) networkMessage(walletError.message || 'Kunne ikke hente coin-saldoen fra serveren.');
+    return null;
+  }
+  const wallet = Array.isArray(ensured) ? ensured[0] : ensured;
+  if (!wallet) return null;
+  const [{ data: packs }, { count: invitesClaimed }] = await Promise.all([
+    NETWORK.client.from('coin_packs').select('pack_id,coins,price_nok,enabled').eq('enabled', true).order('coins'),
+    NETWORK.client.from('invite_reward_claims').select('invite_number', { count: 'exact', head: true }).eq('user_id', NETWORK.user.id),
+  ]);
+  const result = { ...wallet, packs: packs ?? [], invites_claimed: invitesClaimed ?? 0 };
+  applyWallet(result);
+  return result;
+}
+
+async function spendOnlineCoins(sku, quantity = 1) {
+  if (!onlineAccountActive()) return { ok: false };
+  const { data, error } = await NETWORK.client.rpc('spend_coin_action', {
+    action_sku: sku,
+    quantity,
+  });
+  const wallet = Array.isArray(data) ? data[0] : data;
+  if (error || !wallet) {
+    toast(error?.message || 'Kjøpet kunne ikke bekreftes av serveren.');
+    return { ok: false };
+  }
+  applyWallet(wallet);
+  save();
+  return { ok: true, wallet };
+}
+
+async function consumeOnlineEntitlement(sku) {
+  if (!onlineAccountActive() || !NETWORK.walletReady) return { ok: false };
+  const { data, error } = await NETWORK.client.rpc('consume_coin_entitlement', { item_sku: sku });
+  const wallet = Array.isArray(data) ? data[0] : data;
+  if (error || !wallet) {
+    toast(error?.message || 'Gjenstanden kunne ikke bekreftes av serveren.');
+    return { ok: false };
+  }
+  applyWallet(wallet);
+  save();
+  return { ok: true };
+}
+
+async function claimOnlineCoinReward(rewardId) {
+  if (!onlineAccountActive()) return { ok: false };
+  const { data, error } = await NETWORK.client.rpc('claim_coin_reward', { reward_key: rewardId });
+  const result = Array.isArray(data) ? data[0] : data;
+  if (error || !result) {
+    toast(error?.message || 'Belønningen kunne ikke bekreftes av serveren.');
+    return { ok: false };
+  }
+  const { coins, claimed, entitlements } = result;
+  state.coins = Number(coins);
+  if (entitlements) applyServerEntitlements(entitlements);
+  if (!claimed) toast('Denne belønningen er allerede hentet.');
+  save();
+  updateLive();
+  return { ok: Boolean(claimed), coins: state.coins };
+}
+
+async function claimOnlineInviteReward() {
+  if (!onlineAccountActive() || !NETWORK.walletReady) return { ok: false };
+  const { data, error } = await NETWORK.client.rpc('claim_invite_coin_reward');
+  if (error) {
+    toast(error.message || 'Invitasjonsbelønningen kunne ikke hentes.');
+    return { ok: false };
+  }
+  const result = Array.isArray(data) ? data[0] : data;
+  state.coins = Number(result.coins);
+  state.invitesSent = Number(result.invites_claimed);
+  if (NETWORK.wallet) NETWORK.wallet.invites_claimed = state.invitesSent;
+  save();
+  updateLive();
+  return { ok: true, count: state.invitesSent };
+}
+
+async function startCoinCheckout(packId, method) {
+  if (!onlineAccountActive()) return toast('Logg inn for å kjøpe coins.');
+  const { data, error } = await NETWORK.client.functions.invoke('create-coin-checkout', {
+    body: { pack_id: String(packId), method },
+  });
+  if (error || !data?.checkout_url) {
+    toast(error?.message || data?.error || 'Betaling er ikke satt opp ennå.');
+    return;
+  }
+  location.assign(data.checkout_url);
+}
+
+function loadGooglePublisherTag() {
+  if (window.googletag?.apiReady) return Promise.resolve();
+  window.googletag = window.googletag || { cmd: [] };
+  return new Promise((resolve, reject) => {
+    let script = document.querySelector('script[data-google-publisher-tag]');
+    if (!script) {
+      script = document.createElement('script');
+      script.src = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js';
+      script.async = true;
+      script.dataset.googlePublisherTag = 'true';
+      script.onerror = () => reject(new Error('Google Ad Manager could not load.'));
+      document.head.append(script);
+    }
+    window.googletag.cmd.push(resolve);
+  });
+}
+
+async function waitForAdReward(sessionId) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = async (granted) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timeout);
+      if (NETWORK.adSubscription) {
+        await NETWORK.client.removeChannel(NETWORK.adSubscription);
+        NETWORK.adSubscription = null;
+      }
+      if (granted) {
+        state.videos = { date: today(), count: videosToday() + 1 };
+        addStat('videos');
+        await refreshWallet();
+        save();
+        renderPage();
+        toast('Video fullført · coins er lagt til.');
+      }
+      resolve(granted);
+    };
+    const timeout = setTimeout(() => void finish(false), 90_000);
+    NETWORK.adSubscription = NETWORK.client
+      .channel(`ad-reward-${sessionId}`)
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'rewarded_ad_sessions',
+        filter: `id=eq.${sessionId}`,
+      }, (payload) => {
+        if (payload.new.status === 'granted') void finish(true);
+      })
+      .subscribe();
+    void NETWORK.client.from('rewarded_ad_sessions').select('status').eq('id', sessionId).maybeSingle()
+      .then(({ data, error }) => {
+        if (!error && data?.status === 'granted') void finish(true);
+      });
+  });
+}
+
+async function startRewardedVideoAd() {
+  if (!onlineAccountActive()) return toast('Logg inn for å se en belønningsvideo.');
+  if (!NETWORK.walletReady) return toast('Serverens coin-konto er ikke klar ennå.');
+  const { data: session, error } = await NETWORK.client.functions.invoke('start-ad-reward');
+  if (error || !session?.ad_unit_path) return toast(error?.message || 'Belønningsvideo er ikke satt opp ennå.');
+  try {
+    await loadGooglePublisherTag();
+    window.googletag.cmd.push(() => {
+      const slot = window.googletag.defineOutOfPageSlot(
+        session.ad_unit_path,
+        window.googletag.enums.OutOfPageFormat.REWARDED,
+      );
+      if (!slot) return toast('Belønningsvideo er ikke tilgjengelig på denne enheten.');
+      slot.addService(window.googletag.pubads());
+      slot.setTargeting('user_id', NETWORK.user.id);
+      slot.setTargeting('custom_data', session.custom_data);
+      let granted = false;
+      const cleanup = () => {
+        window.googletag.pubads().removeEventListener('rewardedSlotReady', ready);
+        window.googletag.pubads().removeEventListener('rewardedSlotGranted', reward);
+        window.googletag.pubads().removeEventListener('rewardedSlotClosed', closed);
+        window.googletag.destroySlots([slot]);
+      };
+      const ready = (event) => {
+        if (event.slot === slot) event.makeRewardedVisible();
+      };
+      const reward = (event) => {
+        if (event.slot !== slot) return;
+        granted = true;
+        toast('Annonse fullført · bekrefter belønningen …');
+        void waitForAdReward(session.ad_session_id).then(() => cleanup());
+      };
+      const closed = (event) => {
+        if (event.slot !== slot) return;
+        cleanup();
+        if (!granted) toast('Videoen ble lukket før belønningen ble bekreftet.');
+      };
+      window.googletag.pubads().addEventListener('rewardedSlotReady', ready);
+      window.googletag.pubads().addEventListener('rewardedSlotGranted', reward);
+      window.googletag.pubads().addEventListener('rewardedSlotClosed', closed);
+      window.googletag.enableServices();
+      window.googletag.display(slot);
+    });
+  } catch (error) {
+    toast(error.message || 'Kunne ikke åpne belønningsvideoen.');
+  }
 }
