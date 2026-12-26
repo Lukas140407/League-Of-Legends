@@ -1,0 +1,712 @@
+'use strict';
+
+// Dashboard, Shop, Oppgaver, Kontinenter, Venner, Om og Spillerprofil.
+
+const PERKS = {
+  magnet: { icon: '🧲', name: 'Magnet', desc: 'Øker eiendomsplassene med 15', cost: 50, now: () => `Brukt ${ownedList().length} av ${slots()}` },
+  spekulant: { icon: '📈', name: 'Spekulant', desc: 'Øker kontantbeholderen med 1 %', cost: 20, now: () => `Plass til ${kr(cashCap())}` },
+  explorer: { icon: '🧭', name: 'Explorer', desc: 'Utvider listen over kjøpseiendommer med 5', cost: 30, now: () => `Listen har ${listSize()}` },
+};
+
+const videosToday = () => (state.videos.date === today() ? state.videos.count : 0);
+const rewardText = (r) => (r.coins ? `${r.coins} coins` : r.cash ? kr(r.cash) : 'Dobbel leie-booster');
+const notForSale = () => alert('Betaling er ikke koblet til ennå, så ingenting blir trukket eller levert.');
+
+function spend(cost) {
+  if (state.coins < cost) return false;
+  state.coins -= cost;
+  return true;
+}
+
+// --- Video og belønninger ---
+
+let videoTimer = 0;
+function stopVideo() {
+  clearInterval(videoTimer);
+  $('video').hidden = true;
+}
+
+function watchVideo() {
+  if (videosToday() >= VIDEOS_PER_DAY) return toast('Du har sett dagens videoer. Kom tilbake i morgen.');
+  const end = Date.now() + VIDEO_SECONDS * 1000;
+  $('video-time').textContent = `${VIDEO_SECONDS} s`;
+  $('video').hidden = false;
+  clearInterval(videoTimer);
+  videoTimer = setInterval(() => {
+    const seconds = Math.ceil((end - Date.now()) / 1000);
+    $('video-time').textContent = `${Math.max(0, seconds)} s`;
+    if (seconds > 0) return;
+    stopVideo();
+    const count = videosToday() + 1;
+    addStat('videos');
+    state.videos = { date: today(), count };
+    state.coins += VIDEO_COINS;
+    toast(`Du fikk ${VIDEO_COINS} coins.`);
+    changed();
+  }, 250);
+}
+
+// Rekken brytes hvis man hopper over en dag
+function rewardDay() {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (state.lastDaily === today()) return (state.streak + 6) % 7;
+  return state.lastDaily === yesterday.toDateString() ? state.streak % 7 : 0;
+}
+
+function claimReward() {
+  if (state.lastDaily === today()) return;
+  const day = rewardDay();
+  const reward = REWARDS[day];
+  state.coins += (reward.coins ?? 0) + VIP_COINS * state.vip;
+  if (reward.cash) receive(reward.cash);
+  state.items.boost += reward.boost ?? 0;
+  state.streak = day + 1;
+  state.lastDaily = today();
+  changed();
+}
+
+function openRewards() {
+  sheet('Daglige belønninger', (body) => {
+    const claimed = state.lastDaily === today();
+    const day = rewardDay();
+    if (claimed) body.append(countdown(periodEnd('day'), 'Neste belønning om '));
+    body.append(
+      ...REWARDS.map((reward, i) => {
+        const done = i < day || (i === day && claimed);
+        const actions = i === day && !claimed ? [['Hent', claimReward]] : [];
+        return row(done ? '✅' : '🎁', `Dag ${i + 1}`, rewardText(reward), ...actions);
+      }),
+    );
+  });
+}
+
+// --- Inventar ---
+
+function useItem(key) {
+  const item = ITEMS[key];
+  if (!state.items[key]) return;
+  accrue();
+  state.items[key]--;
+  state[item.until] = Math.max(Date.now(), state[item.until]) + HOUR;
+  changed();
+}
+
+const itemCount = () => [...Object.values(state.items), ...Object.values(state.tickets)].reduce((sum, n) => sum + n, 0);
+
+function openBag() {
+  sheet('🎒 Inventar', (body) => {
+    const items = Object.entries(ITEMS)
+      .filter(([key, item]) => state.items[key] > 0 || state[item.until] > Date.now())
+      .map(([key, item]) => {
+        const node = row(item.icon, `${item.name} × ${state.items[key]}`, item.desc, ['Bruk', () => useItem(key), !state.items[key]]);
+        if (state[item.until] > Date.now()) node.querySelector('small').append(countdown(state[item.until], ' · aktiv '));
+        return node;
+      });
+    const tickets = TICKETS.filter(([hours]) => state.tickets[hours]).map(([hours]) =>
+      row('🎫', `${hours}-timers billett × ${state.tickets[hours]}`, 'Brukes på en megler som er på reise', ['Meglere', () => showPage('map', 'agents')]),
+    );
+    fill(body, [...items, ...tickets], 'Inventaret er tomt. Kjøp noe i Shop.');
+  });
+}
+
+// --- Arrangement ---
+
+function rankingRows() {
+  return eventRanking().map((e, i) => {
+    const node = row(['🥇', '🥈', '🥉'][i] ?? `${i + 1}.`, e.name, `${num(e.score)} poeng`);
+    node.classList.toggle('mine', Boolean(e.me));
+    return node;
+  });
+}
+
+function eventBanner(onClick) {
+  const info = season();
+  const node = button('', onClick, false, 'event-banner');
+  node.style.background = info.css;
+  node.append(element('strong', '', `${info.icon} ${info.name}`), countdown(info.endsAt, 'Slutter om '), element('span', 'info-dot', 'i'));
+  return node;
+}
+
+function openEvent() {
+  const info = season();
+  sheet(`${info.icon} ${info.name}`, (body) => {
+    body.append(
+      element('p', 'note', 'Samle poeng ved å kjøpe eiendommer (100), tomter (50), by på auksjoner (20) og sende meglere (50). De tre beste får coins når arrangementet er over.'),
+      countdown(info.endsAt, 'Slutter om '),
+      ...rankingRows(),
+    );
+  });
+}
+
+// --- Dashboard ---
+
+let shownLevel = 0;
+function showLevel(total) {
+  const lvl = level();
+  const fraction = (total % LEVEL_STEP) / LEVEL_STEP;
+  const line = $('d-fill');
+  // Ved nytt nivå skal linjen starte på null, ikke gli bakover
+  if (lvl !== shownLevel) {
+    line.style.transition = 'none';
+    line.style.width = '0';
+    line.offsetWidth;
+    line.style.transition = '';
+    shownLevel = lvl;
+  }
+  line.style.width = `${fraction * 100}%`;
+  $('d-bar').setAttribute('aria-valuenow', Math.floor(fraction * 100));
+  $('d-level').textContent = `Nivå ${lvl}`;
+  $('d-next').textContent = `${kr(lvl * LEVEL_STEP - Math.floor(total))} igjen til nivå ${lvl + 1}`;
+}
+
+function updateDashboard() {
+  const total = empire();
+  $('d-total').textContent = kr(total);
+  showLevel(total);
+  $('d-coins').textContent = num(state.coins);
+  $('d-cash').textContent = kr(state.money);
+  const filled = state.money / cashCap();
+  $('d-cash-fill').style.width = `${Math.min(100, filled * 100)}%`;
+  $('d-cash-fill').classList.toggle('full', filled >= 1);
+  $('d-cash-note').textContent = filled >= 1 ? 'Beholdergrensen er nådd' : `Plass til ${kr(cashCap())}`;
+  $('d-rate').textContent = `+${kr(incomePerSecond() * 3600)}/t`;
+  $('d-collect').textContent = `Samle leie: ${kr(state.pot)}`;
+  $('d-collect').disabled = state.pot < 1;
+
+  const rank = eventRanking().findIndex((e) => e.me) + 1;
+  $('d-rank').textContent = `Du ligger på #${rank}`;
+  $('d-video').textContent = `${VIDEOS_PER_DAY - videosToday()} av ${VIDEOS_PER_DAY} videoer igjen`;
+  const boosted = state.halfBoostUntil > Date.now();
+  $('d-boost').textContent = boosted ? `Aktiv ${duration(state.halfBoostUntil - Date.now())}` : `30 min · ${BOOST50_COST} 🪙`;
+
+  const ready = TASKS.filter((task) => taskStatus(task) === 'ready').length;
+  $('d-tasks').textContent = ready ? `· ${ready} klare` : '';
+  const items = itemCount();
+  $('d-bag').textContent = `· ${items} ${items === 1 ? 'gjenstand' : 'gjenstander'}`;
+  $('gift').hidden = state.lastDaily === today();
+}
+
+function renderPortfolio() {
+  const summary = element('div', 'box stats');
+  summary.append(stat('Eiendommer', `${ownedList().length}/${slots()}`), stat('Tomter', landList().length), stat('Verdi', kr(empire())));
+  const properties = ownedList().map((p) =>
+    row(p.icon, p.name, `${percent(p.share)} · ${'★'.repeat(p.level)} · verdi ${kr(propertyValue(p))}${p.region ? ` · ${p.region.city}` : ''}`,
+      ['Vis', () => showOnMap(p)],
+      ['Selg', () => showPage('market', 'listings'), false, 'dark']),
+  );
+  const lands = landList().map((l) => row(LAND_KINDS[l.kind].icon, l.name, `${percent(l.share)} · verdi ${kr(l.paid)}`, ['Vis', () => showPage('land')]));
+  fill('portfolio', [
+    summary,
+    ...(properties.length ? properties : [element('p', 'note', 'Du eier ingen eiendommer ennå. Trykk på Buy Properties nederst.')]),
+    ...(lands.length ? [element('h3', '', 'Tomter'), ...lands] : []),
+  ]);
+}
+
+function renderSkills() {
+  fill(
+    'upgrades',
+    Object.entries(PERKS).map(([key, perk]) => {
+      const cost = perk.cost * (state.perks[key] + 1);
+      return row(perk.icon, `${perk.name} · nivå ${state.perks[key]}`, `${perk.desc}. ${perk.now()}`, [`${cost} 🪙`, () => {
+        accrue();
+        if (!spend(cost)) return;
+        state.perks[key]++;
+        addStat('perks');
+        changed();
+      }, state.coins < cost]);
+    }),
+  );
+  $('u-coins').textContent = num(state.coins);
+}
+
+RENDER.dashboard = () => {
+  const avatar = button('', () => showPage('profile'), false, 'plain');
+  avatar.setAttribute('aria-label', 'Se spillerprofil');
+  avatar.append(avatarNode(state.avatar, state.frame, level()));
+  fill('d-avatar', [avatar]);
+  $('d-name').textContent = state.name;
+  fill('d-event', [eventBanner(openEvent)]);
+  renderPortfolio();
+  renderSkills();
+};
+LIVE.dashboard = updateDashboard;
+
+// --- Shop ---
+
+function vipCard() {
+  const node = element('div', 'vip-card');
+  const next = state.vip + 1;
+  node.append(
+    element('strong', '', `👑 VIP PASS · Nivå: ${VIP_NAMES[state.vip]}`),
+    bar(state.vip / VIP_COSTS.length, 'gold'),
+    element('small', '', `+${Math.round(state.vip * VIP_RENT * 100)} % leie · +${state.vip * VIP_COINS} coins på daglig belønning`),
+  );
+  if (state.vip < VIP_COSTS.length) {
+    const cost = VIP_COSTS[state.vip];
+    node.append(button(`Bli ${VIP_NAMES[next]} · ${num(cost)} 🪙`, () => {
+      accrue();
+      if (!spend(cost)) return;
+      state.vip = next;
+      changed();
+    }, state.coins < cost));
+  }
+  return node;
+}
+
+function actionBanner(className, symbol, title, detail, onClick, disabled = false) {
+  const node = button('', onClick, disabled, `action-banner ${className}`);
+  const text = element('span', 'grow');
+  text.append(element('strong', '', title), element('small', '', detail));
+  node.append(element('span', 'symbol', symbol), text);
+  return node;
+}
+
+function renderBank() {
+  const heading = (text) => element('h3', '', text);
+  const manager = state.managerUntil > Date.now();
+  const managerNode = actionBanner('green', '🧑‍💼', 'Inntektsforvalter',
+    manager ? 'Samler inn leien for deg' : `Samler leien automatisk i 24 timer · ${MANAGER_COST} 🪙`,
+    () => {
+      accrue();
+      if (!spend(MANAGER_COST)) return;
+      state.managerUntil = Date.now() + MANAGER_MS;
+      collect();
+      changed();
+    }, manager || state.coins < MANAGER_COST);
+  if (manager) managerNode.querySelector('small').append(countdown(state.managerUntil, ' · '));
+
+  const claimed = state.lastDaily === today();
+  const daily = actionBanner('gold', '🎁', 'Daglig belønning', claimed ? 'Hentet i dag' : `Dag ${rewardDay() + 1} er klar!`, openRewards);
+  if (claimed) daily.querySelector('small').append(countdown(periodEnd('day'), ' · neste om '));
+
+  const left = VIDEOS_PER_DAY - videosToday();
+  const video = actionBanner('orange', '🎬', `Gratis ${VIDEO_COINS} coins`, `${left}/${VIDEOS_PER_DAY} videoer igjen i dag`, watchVideo, left <= 0);
+
+  const boosters = Object.entries(ITEMS).map(([key, item]) =>
+    row(item.icon, item.name, item.desc, [`${item.cost} 🪙`, () => {
+      if (!spend(item.cost)) return;
+      state.items[key]++;
+      changed();
+    }, state.coins < item.cost]));
+  const figures = FIGURES.map(([figure, cost]) => {
+    if (state.figures.includes(figure)) {
+      const inUse = figure === state.figure;
+      return row(figure, 'Spillfigur', inUse ? 'I bruk på kartet' : 'Du eier denne', ['Velg', () => {
+        state.figure = figure;
+        if (meMarker) meMarker.getElement().textContent = figure;
+        changed();
+      }, inUse]);
+    }
+    return row(figure, 'Ny spillfigur', 'Vises på kartet', [`${cost} 🪙`, () => {
+      if (!spend(cost)) return;
+      state.figures.push(figure);
+      changed();
+    }, state.coins < cost]);
+  });
+
+  const coins = element('div', 'cards');
+  coins.id = 'coin-packs';
+  coins.append(...COIN_PACKS.map(([amount, symbol]) => card(symbol, num(amount), 'coins', ['Kommer snart', notForSale])));
+
+  const tickets = element('div', 'cards');
+  tickets.append(...TICKETS.map(([hours, cost, color]) => {
+    const node = card('🎫', `${hours} timer`, `Du har ${state.tickets[hours]}`, [`${cost} 🪙`, () => {
+      if (!spend(cost)) return;
+      state.tickets[hours]++;
+      changed();
+    }, state.coins < cost]);
+    node.style.borderColor = color;
+    return node;
+  }));
+
+  fill('shop-list', [
+    heading('🎁 Pakketilbud'),
+    ...PACKS.map((pack) => row(pack.icon, pack.name, pack.gets, [pack.price || 'Kommer snart', notForSale])),
+    heading('👑 VIP'), vipCard(),
+    heading('🧑‍💼 Forvaltning'), managerNode,
+    heading('📅 Daglig belønning'), daily,
+    heading('🎬 Gratis coins'), video,
+    heading('✨ Boostere og spillfigurer'), ...boosters, ...figures,
+    heading('🪙 Kjøp coins'), coins,
+    heading('✈️ Reisebilletter'),
+    element('p', 'note', 'Send meglerne rundt i verden. Fra den ene siden av jorda til den andre tar det 1 dag og 15 timer. En billett kutter så mange timer, og er resten kortere, er megleren fremme med en gang.'),
+    tickets,
+  ]);
+}
+
+function renderOffers() {
+  const info = season();
+  const bought = state.eventBought[info.key] ?? 0;
+  const node = element('div', 'box offer');
+  node.style.background = info.css;
+  node.append(
+    element('strong', '', `${info.icon} ${info.name}-pakken`),
+    element('span', '', '1 × Dobbel leie og 1 × 10-timers billett'),
+    countdown(info.endsAt, 'Slutter om '),
+    element('small', '', `${2 - bought} kjøp igjen`),
+    button('100 🪙', () => {
+      if (bought >= 2 || !spend(100)) return;
+      state.items.boost++;
+      state.tickets[10]++;
+      state.eventBought[info.key] = bought + 1;
+      changed();
+    }, bought >= 2 || state.coins < 100),
+  );
+  fill('shop-list', [node, row('💎', `Stor ${info.name.toLowerCase()}-pakke`, '2 000 coins · 3 billetter · 2 boostere', ['Kommer snart', notForSale])]);
+}
+
+RENDER.shop = (tab) => (tab === 'offers' ? renderOffers() : renderBank());
+
+function showCoinPacks() {
+  showPage('shop', 'bank');
+  $('coin-packs').scrollIntoView({ block: 'center' });
+}
+
+// --- Oppgaver ---
+
+function taskCard(task) {
+  const status = taskStatus(task);
+  const done = Math.min(task.goal, Math.floor(taskProgress(task)));
+  const node = element('div', `task ${status}`);
+  node.style.borderColor = PERIOD_COLORS[task.period];
+  const head = element('div', 'task-head');
+  const tag = element('span', 'tag', PERIOD_LABELS[task.period]);
+  tag.style.background = PERIOD_COLORS[task.period];
+  head.append(tag);
+  if (task.period === 'day' || task.period === 'week') head.append(countdown(periodEnd(task.period), '⏱ '));
+  const reward = [task.coins && `${task.coins} 🪙`, task.cash && kr(task.cash)].filter(Boolean).join(' + ');
+  const foot = element('div', 'task-foot');
+  foot.append(
+    element('span', 'grow', `${reward} · ${num(done)} av ${num(task.goal)}`),
+    button(status === 'claimed' ? 'Hentet ✓' : 'Hent', () => {
+      claimTask(task);
+      changed();
+    }, status !== 'ready'),
+  );
+  node.append(head, element('strong', '', `${task.icon} ${task.title}`), element('small', '', task.text), bar(done / task.goal), foot);
+  return node;
+}
+
+function monthlyCard() {
+  const data = periodData('month');
+  const claimed = data.claimed.includes('monthly');
+  const node = element('div', 'monthly');
+  node.append(
+    element('strong', '', '🏅 Månedens oppdrag'),
+    countdown(periodEnd('month'), '⏱ '),
+    element('span', '', `Oppgaver ${Math.min(data.done, MONTHLY_GOAL)}/${MONTHLY_GOAL}`),
+    bar(data.done / MONTHLY_GOAL, 'gold'),
+    element('small', '', 'Belønning: 200 coins, 1 × Dobbel leie og 1 × 24-timers billett'),
+    button(claimed ? 'Hentet ✓' : 'Hent belønning', () => {
+      if (claimed || data.done < MONTHLY_GOAL) return;
+      data.claimed.push('monthly');
+      state.coins += 200;
+      state.items.boost++;
+      state.tickets[24]++;
+      changed();
+    }, claimed || data.done < MONTHLY_GOAL),
+  );
+  return node;
+}
+
+RENDER.tasks = (tab) => {
+  const order = { ready: 0, open: 1, claimed: 2 };
+  const cards = TASKS.filter((task) => (task.period === 'month') === (tab === 'event'))
+    .sort((a, b) => order[taskStatus(a)] - order[taskStatus(b)])
+    .map(taskCard);
+  const top = tab === 'event' ? [eventBanner(openEvent)] : [monthlyCard()];
+  const bottom = tab === 'event' ? [element('h3', '', 'Stillingen'), ...rankingRows()] : [];
+  fill('task-list', [...top, ...cards, ...bottom]);
+};
+
+// --- Kontinenter ---
+
+const countriesOwned = (continent) =>
+  new Set(
+    [...ownedList().map((p) => p.region), ...landList()]
+      .filter((r) => r?.code && r.continent === continent)
+      .map((r) => r.code),
+  );
+
+RENDER.continents = () => {
+  fill(
+    'continent-list',
+    CONTINENTS.map((continent) => {
+      const owned = countriesOwned(continent.code).size;
+      const node = element('div', 'continent');
+      const art = element('div', 'continent-art', continent.icon);
+      art.style.background = `linear-gradient(160deg, ${continent.colors.join(', ')})`;
+      const label = element('div', 'continent-label');
+      label.append(element('span', '', 'Mine land'), element('span', '', `${owned}/${continent.countries}`));
+      art.append(label);
+      node.append(art, element('strong', '', continent.name), bar(owned / continent.countries),
+        element('small', '', `Fremgang ${percent(owned / continent.countries)}`));
+      return node;
+    }),
+  );
+};
+
+// --- Venner ---
+
+const INVITE_REWARD = 50;
+const INVITE_LIMIT = 5;
+let onlinePlayerTimer = 0;
+
+RENDER.friends = () => {
+  clearInterval(onlinePlayerTimer);
+  const share = async () => {
+    const sent = Math.min(INVITE_LIMIT, Math.max(0, Number(state.invitesSent) || 0));
+    if (sent >= INVITE_LIMIT) return toast('Du har nådd grensen på 5 invitasjoner.');
+    const data = { title: 'Eiendomsbaronen', text: 'Bli med og kjøp eiendommer i den virkelige verden!', url: location.protocol === 'file:' ? undefined : location.href };
+    try {
+      if (navigator.share) {
+        await navigator.share(data);
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText([data.text, data.url].filter(Boolean).join(' '));
+      } else {
+        return toast('Deling støttes ikke i denne nettleseren.');
+      }
+      state.invitesSent = sent + 1;
+      state.coins += INVITE_REWARD;
+      save();
+      toast(`Invitasjon sendt · +${INVITE_REWARD} coins`);
+      renderPage();
+    } catch (error) {
+      if (error?.name !== 'AbortError') toast('Kunne ikke dele invitasjonen.');
+    }
+  };
+  const sent = Math.min(INVITE_LIMIT, Math.max(0, Number(state.invitesSent) || 0));
+  const card = element('section', 'invite-card');
+  const intro = element('div', 'invite-intro');
+  intro.append(
+    element('span', 'invite-icon', '✉'),
+    element('div', '', ''),
+  );
+  intro.lastElementChild.append(
+    element('strong', '', 'Inviter venner'),
+    element('p', 'note', 'Del spillet med en venn og få coins når invitasjonen er sendt.'),
+  );
+  const inviteButton = button(
+    sent >= INVITE_LIMIT ? 'Alle invitasjoner brukt' : 'Inviter venner',
+    share,
+    sent >= INVITE_LIMIT,
+    'invite-button',
+  );
+  const reward = element('strong', 'invite-reward', '50 coins per venn · Maks 5 venner');
+  const progress = element('div', 'invite-progress');
+  progress.append(
+    element('span', '', `Invitert ${sent} av ${INVITE_LIMIT}`),
+    element('strong', '', `${sent * INVITE_REWARD} / ${INVITE_LIMIT * INVITE_REWARD} 🪙`),
+  );
+  const meter = element('div', 'invite-meter');
+  const meterFill = element('span');
+  meterFill.style.width = `${(sent / INVITE_LIMIT) * 100}%`;
+  meter.append(meterFill);
+  card.append(intro, inviteButton, reward, progress, meter);
+
+  const directory = element('section', 'online-directory');
+  directory.append(element('h3', '', 'Online-spillere'));
+  const roster = element('div', 'online-roster');
+  if (!networkConfigured()) {
+    roster.append(element('p', 'note', 'Koble til Supabase-serveren for å se spillere.'));
+  } else if (!onlineAccountActive()) {
+    roster.append(element('p', 'note', 'Logg inn med nettkonto for å se andre spillere.'));
+  } else {
+    roster.append(element('p', 'note', 'Henter spillere …'));
+  }
+  directory.append(roster);
+  fill('friends-list', [
+    card,
+    directory,
+  ]);
+
+  if (onlineAccountActive()) {
+    const refresh = async () => {
+      const players = await fetchOnlinePlayers();
+      if (!roster.isConnected || view.page !== 'friends') return;
+      fill(roster, players.length
+        ? players.map((player) => row(player.online ? '🟢' : '⚪', player.display_name, player.online ? 'Online nå' : 'Offline'))
+        : [element('p', 'note', 'Ingen andre spillere å vise ennå.')]);
+    };
+    void refresh();
+    onlinePlayerTimer = setInterval(() => void refresh(), 30_000);
+  }
+};
+
+// --- Om ---
+
+const FAQ = [
+  ['Spillet finner ikke posisjonen min', 'Slå på stedstjenester, tillat posisjon for siden og gå gjerne utendørs. På mobil må siden åpnes med https.'],
+  ['Jeg får ikke kjøpt en eiendom', 'Den må være innenfor sirkelen din eller en meglers, stå på kjøpslisten, og du må ha nok cash og en ledig plass.'],
+  ['Hva er papirarbeid?', 'Et nytt kjøp begynner å gi leie når papirarbeidet er ferdig etter ett minutt.'],
+  ['Hvordan beregnes leien?', 'Grunnleien modellerer omtrent 4 % årlig bruttoavkastning, men spillets klokke går 1 000 ganger raskere enn vanlig tid. Det gjør at leien fortsatt gir framgang i et idle-spill.'],
+  ['Hva er eiendomsprisene basert på?', 'Prisene er spillestimater fra en grunnpris per type, justert med tilgjengelige lokale kvadratmeterpriser. FINN-prisantydninger og offentlige statistikker brukes som referanser; det er ikke en verdivurdering av den virkelige eiendommen.'],
+  ['Hva teller i porteføljen?', 'Bare kjøpsverdien av eiendommer og tomter, ikke cash eller leie.'],
+  ['Fremgangen er borte', 'Den lagres i nettleseren og følger ikke med til en annen enhet.'],
+];
+
+function openFaq() {
+  sheet('Vanlige spørsmål', (body) => {
+    for (const [question, answer] of FAQ) body.append(element('h4', '', question), element('p', 'note', answer));
+  });
+}
+
+function setting(label, value, onClick) {
+  const node = element('div', 'setting');
+  node.append(element('small', '', label), button(value, onClick, false, 'outline'));
+  return node;
+}
+
+function openLanguagePicker() {
+  sheet('Velg språk', (body) => {
+    body.append(element('p', 'note', 'Språknavnene vises på sitt eget språk. Flere oversettelser kommer etter hvert.'));
+    fill(
+      body,
+      LANGUAGES.map((language) => {
+        const status = language.ready
+          ? language.code === state.locale ? 'Valgt' : 'Tilgjengelig'
+          : 'Oversettelse pågår';
+        const action = language.ready
+          ? [language.code === state.locale ? 'Valgt' : 'Velg', () => changeLanguage(language.code), language.code === state.locale]
+          : ['Kommer snart', () => {}, true];
+        return row(language.flag, language.native, status, action);
+      }),
+    );
+  });
+}
+
+function group(title, ...nodes) {
+  const node = element('div', 'box group');
+  const grid = element('div', 'duo');
+  grid.append(...nodes);
+  node.append(element('strong', '', title), grid);
+  return node;
+}
+
+RENDER.about = () => {
+  const soon = () => toast('Vi har ikke opprettet denne siden ennå.');
+  const toggle = (key) => () => {
+    state.settings[key] = !state.settings[key];
+    applySettings();
+    changed();
+  };
+  fill('about-list', [
+    element('p', 'note center', `Versjon ${GAME_VERSION}`),
+    group('Bli med i fellesskapet', button('Facebook', soon, false, 'facebook'), button('Discord', soon, false, 'discord')),
+    group('Spillhjelp', button('FAQ', openFaq), button('Support', () => showInfo('support'))),
+    group('Innstillinger',
+      setting('Språk', LANGUAGE_INFO(state.locale).native, openLanguagePicker),
+      setting('Lys modus', state.settings.light ? 'På' : 'Av', toggle('light')),
+      setting('Snøeffekter', state.settings.snow ? 'På' : 'Av', toggle('snow')),
+      setting('Konto', 'Logg ut', logOut)),
+    group('Annet',
+      button('Vilkår for bruk', () => showInfo('rules'), false, 'outline'),
+      button('Personvern', () => showInfo('rules'), false, 'outline'),
+      button(`Cookies: ${state.cookies ? 'godtatt' : 'ikke godtatt'}`, () => askCookies(changed, true), false, 'outline'),
+      button('Slett mine data', deleteData, false, 'outline')),
+  ]);
+};
+
+// --- Spillerprofil ---
+
+function badges() {
+  const countries = new Set([...ownedList().map((p) => p.region?.code), ...landList().map((l) => l.code)].filter(Boolean));
+  return [
+    ['🔑', 'Første kjøp', ownedList().length >= 1],
+    ['🏘️', 'Samler', ownedList().length >= 10],
+    ['🌆', 'Magnat', ownedList().length >= 25],
+    ['🚩', 'Landeier', landList().length >= 1],
+    ['🌍', 'Globetrotter', countries.size >= 2],
+    ['🔨', 'Auksjonsvinner', (state.stats.won ?? 0) >= 1],
+    ['👑', 'VIP', state.vip >= 1],
+  ].filter(([, , earned]) => earned);
+}
+
+RENDER.profile = () => {
+  const cover = element('div', 'cover');
+  cover.style.background = (COVERS.find((c) => c.id === state.cover) ?? COVERS[0]).css;
+  cover.append(vipCard(), avatarNode(state.avatar, state.frame, level(), 'large'));
+
+  const id = element('div', 'box row');
+  const text = element('div', 'grow');
+  text.append(element('small', '', 'Spiller-ID'), element('strong', '', state.playerId));
+  id.append(text, button('Kopier', () => (navigator.clipboard?.writeText(state.playerId) ?? Promise.reject()).then(() => toast('ID-en er kopiert.'), () => toast('Kunne ikke kopiere.')), false, 'dark'));
+
+  const medals = element('div', 'badges');
+  medals.append(...badges().map(([symbol, label]) => {
+    const node = element('div', 'badge');
+    node.append(element('span', '', symbol), element('small', '', label));
+    return node;
+  }));
+
+  const values = element('div', 'box values');
+  values.append(
+    stat('Imperiets verdi', kr(empire())),
+    stat('Eiendomsverdi', kr(propertyTotal())),
+    stat('Tomteverdi', kr(landTotal())),
+    stat('Eide eiendommer', ownedList().length),
+    stat('Eide tomter', landList().length),
+    stat('Ble med', new Date(state.joined).toLocaleDateString(intlLocale())),
+  );
+
+  fill('profile', [
+    cover,
+    element('h2', 'center', state.name),
+    id,
+    medals,
+    ...(state.bio ? [element('p', 'box bio', state.bio)] : []),
+    values,
+    button('⚙️ Tilpass profil', openEdit, false, 'wide'),
+  ]);
+};
+
+// --- Rediger profil ---
+
+// Endringene lagres først når man trykker Lagre
+let draftAvatar = '';
+function showDraft() {
+  $('edit-avatar').style.backgroundImage = draftAvatar ? `url(${draftAvatar})` : '';
+  $('edit-avatar').textContent = draftAvatar ? '' : '🙂';
+}
+
+function openEdit() {
+  draftAvatar = state.avatar;
+  $('edit-name').value = state.name;
+  $('edit-bio').value = state.bio;
+  $('edit-frame').replaceChildren(...FRAMES.map((f) => new Option(f.name, f.id, false, f.id === state.frame)));
+  $('edit-cover').replaceChildren(...COVERS.map((c) => new Option(c.name, c.id, false, c.id === state.cover)));
+  $('avatar-file').value = '';
+  showDraft();
+  $('edit').hidden = false;
+}
+
+function setupEdit() {
+  $('btn-edit').onclick = openEdit;
+  $('btn-picture').onclick = () => $('avatar-file').click();
+  $('avatar-file').onchange = async () => {
+    const file = $('avatar-file').files[0];
+    if (!file) return;
+    const image = await createImageBitmap(file);
+    // Beskjæres og krympes, ellers blir bildet for stort for lagringen
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 160;
+    const side = Math.min(image.width, image.height);
+    canvas.getContext('2d').drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 160, 160);
+    draftAvatar = canvas.toDataURL('image/jpeg', 0.85);
+    showDraft();
+  };
+  $('edit-form').onsubmit = (event) => {
+    event.preventDefault();
+    Object.assign(state, {
+      name: $('edit-name').value.trim() || state.name,
+      bio: $('edit-bio').value.trim(),
+      frame: $('edit-frame').value,
+      cover: $('edit-cover').value,
+      avatar: draftAvatar,
+    });
+    $('edit').hidden = true;
+    changed();
+  };
+  $('btn-cancel').onclick = () => ($('edit').hidden = true);
+}

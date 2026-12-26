@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="no">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Eiendomsbaronen</title>
+  </head>
+  <body>
+    <header>
+      <div><small>Penger</small><strong id="money"></strong></div>
+      <div><small>Leieinntekt</small><strong id="income"></strong></div>
+      <div><small>Formue</small><strong id="worth"></strong></div>
+      <button id="collect"></button>
+      <button id="reset">Nytt spill</button>
+    </header>
+
+    <main id="map"></main>
+
+    <footer>
+      <h3 id="d-name"></h3>
+      <p id="d-info"></p>
+      <button id="buy"></button>
+      <button id="upgrade"></button>
+      <button id="sell"></button>
+    </footer>
+
+    <div id="toast" role="status"></div>
+
+    <script type="module" src="/src/tycoon/main.ts"></script>
+  </body>
+</html>

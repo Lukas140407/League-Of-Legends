@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="no">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Eiendomsbaronen</title>
+    <style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #0b1120;
+  color: #f8fafc;
+  font-family: system-ui, -apple-system, sans-serif;
+  padding-bottom: 170px;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-weight: 700;
+  color: #0f172a;
+  background: #facc15;
+}
+button:disabled { opacity: 0.4; cursor: default; }
+[hidden] { display: none; }
+
+header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: #0f172a;
+  border-bottom: 1px solid #334155;
+  padding: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px 24px;
+}
+header small { display: block; color: #94a3b8; }
+header strong { font-size: 18px; }
+#reset { background: #334155; color: #f8fafc; font-size: 12px; }
+
+#map {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 14px;
+}
+.district {
+  border: 2px solid var(--color);
+  border-radius: 14px;
+  padding: 10px;
+  background: #111827;
+}
+.district h2 { margin: 0 0 8px; font-size: 14px; color: var(--color); }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 2px;
+  background: #1e293b;
+  color: #f8fafc;
+  border: 2px solid transparent;
+}
+.tile .icon { font-size: 28px; }
+.tile .name { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile .info { font-size: 11px; color: #94a3b8; font-weight: 400; }
+.tile.affordable .info { color: #4ade80; }
+.tile.owned { background: color-mix(in srgb, var(--color) 30%, #1e293b); }
+.tile.owned .info { color: #facc15; }
+.tile.selected { border-color: #f8fafc; }
+
+footer {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: #0f172a;
+  border-top: 1px solid #334155;
+  padding: 12px;
+  text-align: center;
+}
+footer h3 { margin: 0; }
+footer p { margin: 4px 0 10px; color: #cbd5e1; font-size: 13px; }
+footer button { margin: 0 4px; }
+#sell { background: #f87171; }
+
+#toast {
+  position: fixed;
+  top: 90px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #22c55e;
+  color: #052e16;
+  font-weight: 700;
+  padding: 10px 16px;
+  border-radius: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+  z-index: 20;
+  width: max-content;
+  max-width: 90%;
+  text-align: center;
+}
+#toast.show { opacity: 1; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div><small>Penger</small><strong id="money"></strong></div>
+      <div><small>Leieinntekt</small><strong id="income"></strong></div>
+      <div><small>Formue</small><strong id="worth"></strong></div>
+      <button id="collect"></button>
+      <button id="reset">Nytt spill</button>
+    </header>
+
+    <main id="map"></main>
+
+    <footer>
+      <h3 id="d-name"></h3>
+      <p id="d-info"></p>
+      <button id="buy"></button>
+      <button id="upgrade"></button>
+      <button id="sell"></button>
+    </footer>
+
+    <div id="toast" role="status"></div>
+    <script type="module">
+const DISTRICTS = [
+    { id: 'gamle', name: 'Gamlebyen', color: '#f59e0b' },
+    { id: 'havn', name: 'Havna', color: '#38bdf8' },
+    { id: 'park', name: 'Parkstrøket', color: '#4ade80' },
+    { id: 'sentrum', name: 'Sentrum', color: '#c084fc' },
+];
+const BUILDINGS = [
+    [
+        ['Pølsebua', '🌭', 1000],
+        ['Kiosken', '🏪', 1500],
+        ['Bakeriet', '🥐', 2200],
+        ['Frisøren', '💈', 3000],
+        ['Bokhandelen', '📚', 4000],
+        ['Blomsterbutikken', '💐', 5200],
+        ['Kafeen', '☕', 6500],
+        ['Pizzeriaen', '🍕', 8000],
+        ['Rådhuskjelleren', '🍻', 10000],
+    ],
+    [
+        ['Fiskebua', '🐟', 12000],
+        ['Båthuset', '⛵', 15000],
+        ['Lageret', '📦', 19000],
+        ['Verkstedet', '🔧', 24000],
+        ['Sjømatrestauranten', '🦞', 30000],
+        ['Fergekaia', '⛴️', 37000],
+        ['Fyrtårnet', '🗼', 45000],
+        ['Akvariet', '🐠', 55000],
+        ['Cruiseterminalen', '🛳️', 68000],
+    ],
+    [
+        ['Rekkehuset', '🏘️', 80000],
+        ['Barnehagen', '🧸', 95000],
+        ['Treningssenteret', '🏋️', 112000],
+        ['Legesenteret', '🏥', 132000],
+        ['Villaen', '🏡', 155000],
+        ['Galleriet', '🖼️', 180000],
+        ['Museet', '🏛️', 210000],
+        ['Spahotellet', '💆', 245000],
+        ['Slottet', '🏰', 290000],
+    ],
+    [
+        ['Kinoen', '🎬', 340000],
+        ['Kjøpesenteret', '🛍️', 410000],
+        ['Banken', '🏦', 500000],
+        ['Grand Hotell', '🏨', 620000],
+        ['Kontortårnet', '🏢', 760000],
+        ['Konserthuset', '🎻', 920000],
+        ['Stadion', '🏟️', 1150000],
+        ['Flyplassen', '✈️', 1500000],
+        ['Skyskraperen', '🌆', 2000000],
+    ],
+];
+const PROPERTIES = BUILDINGS.flatMap((list, d) => list.map(([name, icon, price], i) => ({ id: d * list.length + i, name, icon, price, district: DISTRICTS[d] })));
+const SAVE_KEY = 'eiendomsbaronen-save';
+const START_MONEY = 5000;
+const MAX_LEVEL = 5;
+const RENT_RATE = 0.005;
+const LEVEL_MULTIPLIER = [0, 1, 1.8, 2.8, 4.2, 6];
+const MONOPOLY_BONUS = 2;
+const POT_SECONDS = 60 * 60;
+const MARKET_INTERVAL = 30;
+const newGame = () => ({
+    money: START_MONEY,
+    pot: 0,
+    levels: PROPERTIES.map(() => 0),
+    market: Object.fromEntries(DISTRICTS.map((d) => [d.id, 1])),
+    savedAt: Date.now(),
+});
+function load() {
+    try {
+        const raw = localStorage.getItem(SAVE_KEY);
+        if (!raw)
+            return newGame();
+        const data = JSON.parse(raw);
+        if (!Number.isFinite(data.money) || data.levels?.length !== PROPERTIES.length)
+            return newGame();
+        return data;
+    }
+    catch {
+        return newGame();
+    }
+}
+let state = load();
+let selected = 0;
+let marketTimer = MARKET_INTERVAL;
+let lastTick = state.savedAt;
+const el = (id) => document.getElementById(id);
+const formatter = new Intl.NumberFormat('nb-NO', { maximumFractionDigits: 0 });
+const kr = (n) => `${formatter.format(Math.floor(n))} kr`;
+const ownsDistrict = (d) => PROPERTIES.every((p) => p.district !== d || state.levels[p.id] > 0);
+function rent(p, level = state.levels[p.id]) {
+    return p.price * RENT_RATE * LEVEL_MULTIPLIER[level] * (ownsDistrict(p.district) ? MONOPOLY_BONUS : 1);
+}
+const totalRent = () => PROPERTIES.reduce((sum, p) => sum + rent(p), 0);
+const buyPrice = (p) => Math.round(p.price * state.market[p.district.id]);
+const upgradePrice = (p) => Math.round(p.price * 0.6 * state.levels[p.id]);
+function sellPrice(p) {
+    const level = state.levels[p.id];
+    const upgrades = p.price * 0.6 * ((level * (level - 1)) / 2);
+    return Math.round(buyPrice(p) * 0.9 + upgrades * 0.5);
+}
+const netWorth = () => state.money + state.pot + PROPERTIES.reduce((sum, p) => sum + (state.levels[p.id] ? sellPrice(p) : 0), 0);
+function save() {
+    state.savedAt = lastTick;
+    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+}
+let toastTimeout = 0;
+function toast(message) {
+    const box = el('toast');
+    box.textContent = message;
+    box.classList.add('show');
+    clearTimeout(toastTimeout);
+    toastTimeout = window.setTimeout(() => box.classList.remove('show'), 3500);
+}
+function earn(seconds) {
+    const income = totalRent();
+    const room = Math.max(0, income * POT_SECONDS - state.pot);
+    const earned = Math.min(room, income * seconds);
+    state.pot += earned;
+    return earned;
+}
+function changeMarket() {
+    for (const d of DISTRICTS) {
+        // Trekkes mot 1.0 så prisene ikke stikker av over tid
+        const value = state.market[d.id];
+        const next = value + (1 - value) * 0.15 + (Math.random() - 0.5) * 0.24;
+        state.market[d.id] = Math.min(1.4, Math.max(0.7, next));
+    }
+}
+function buy() {
+    const p = PROPERTIES[selected];
+    const price = buyPrice(p);
+    if (state.levels[p.id] || state.money < price)
+        return;
+    state.money -= price;
+    state.levels[p.id] = 1;
+    toast(ownsDistrict(p.district)
+        ? `👑 Du eier hele ${p.district.name}! Dobbel leie i hele strøket.`
+        : `${p.icon} Du kjøpte ${p.name}!`);
+    update();
+    save();
+}
+function upgrade() {
+    const p = PROPERTIES[selected];
+    const level = state.levels[p.id];
+    const price = upgradePrice(p);
+    if (!level || level >= MAX_LEVEL || state.money < price)
+        return;
+    state.money -= price;
+    state.levels[p.id]++;
+    toast(`${p.icon} ${p.name} er nå nivå ${level + 1}`);
+    update();
+    save();
+}
+function sell() {
+    const p = PROPERTIES[selected];
+    if (!state.levels[p.id])
+        return;
+    const price = sellPrice(p);
+    if (!confirm(`Selge ${p.name} for ${kr(price)}?`))
+        return;
+    state.money += price;
+    state.levels[p.id] = 0;
+    update();
+    save();
+}
+function collect() {
+    const amount = Math.floor(state.pot);
+    if (amount < 1)
+        return;
+    state.money += amount;
+    state.pot -= amount;
+    toast(`💰 Samlet inn ${kr(amount)}`);
+    update();
+    save();
+}
+const tiles = [];
+const districtLabels = new Map();
+function buildMap() {
+    for (const d of DISTRICTS) {
+        const section = document.createElement('section');
+        section.className = 'district';
+        section.style.setProperty('--color', d.color);
+        const heading = document.createElement('h2');
+        const grid = document.createElement('div');
+        grid.className = 'grid';
+        districtLabels.set(d.id, heading);
+        for (const p of PROPERTIES.filter((property) => property.district === d)) {
+            const tile = document.createElement('button');
+            tile.className = 'tile';
+            tile.innerHTML = '<span class="icon"></span><span class="name"></span><span class="info"></span>';
+            tile.children[0].textContent = p.icon;
+            tile.children[1].textContent = p.name;
+            tile.onclick = () => {
+                selected = p.id;
+                update();
+            };
+            tiles[p.id] = tile;
+            grid.appendChild(tile);
+        }
+        section.append(heading, grid);
+        el('map').appendChild(section);
+    }
+}
+function update() {
+    el('money').textContent = kr(state.money);
+    el('income').textContent = `${kr(totalRent())}/s`;
+    el('worth').textContent = kr(netWorth());
+    const collectButton = el('collect');
+    collectButton.textContent = `Samle leie: ${kr(state.pot)}`;
+    collectButton.disabled = state.pot < 1;
+    for (const d of DISTRICTS) {
+        const owned = PROPERTIES.filter((p) => p.district === d && state.levels[p.id]).length;
+        const change = Math.round((state.market[d.id] - 1) * 100);
+        const trend = change === 0 ? 'normalpris' : `${change > 0 ? '📈 +' : '📉 '}${change} %`;
+        districtLabels.get(d.id).textContent = `${d.name} ${owned}/9 · ${trend}${ownsDistrict(d) ? ' · 👑 x2' : ''}`;
+    }
+    for (const p of PROPERTIES) {
+        const level = state.levels[p.id];
+        const tile = tiles[p.id];
+        tile.classList.toggle('owned', level > 0);
+        tile.classList.toggle('selected', p.id === selected);
+        tile.classList.toggle('affordable', !level && state.money >= buyPrice(p));
+        tile.children[2].textContent = level ? '★'.repeat(level) : kr(buyPrice(p));
+    }
+    const p = PROPERTIES[selected];
+    const level = state.levels[p.id];
+    el('d-name').textContent = `${p.icon} ${p.name}`;
+    el('d-info').textContent = level
+        ? `Nivå ${level}/${MAX_LEVEL} · Leie ${kr(rent(p))}/s${level < MAX_LEVEL ? ` → ${kr(rent(p, level + 1))}/s` : ''}`
+        : `${p.district.name} · Leie ${kr(rent(p, 1))}/s`;
+    const buyButton = el('buy');
+    buyButton.hidden = level > 0;
+    buyButton.textContent = `Kjøp (${kr(buyPrice(p))})`;
+    buyButton.disabled = state.money < buyPrice(p);
+    const upgradeButton = el('upgrade');
+    upgradeButton.hidden = !level;
+    upgradeButton.textContent = level >= MAX_LEVEL ? 'Maks nivå' : `Oppgrader (${kr(upgradePrice(p))})`;
+    upgradeButton.disabled = level >= MAX_LEVEL || state.money < upgradePrice(p);
+    const sellButton = el('sell');
+    sellButton.hidden = !level;
+    sellButton.textContent = `Selg (${kr(sellPrice(p))})`;
+}
+function tick() {
+    const now = Date.now();
+    const seconds = Math.max(0, (now - lastTick) / 1000);
+    lastTick = now;
+    earn(seconds);
+    marketTimer -= seconds;
+    if (marketTimer <= 0) {
+        marketTimer = MARKET_INTERVAL;
+        changeMarket();
+        save();
+    }
+    update();
+}
+el('buy').onclick = buy;
+el('upgrade').onclick = upgrade;
+el('sell').onclick = sell;
+el('collect').onclick = collect;
+el('reset').onclick = () => {
+    if (!confirm('Starte helt på nytt? All fremgang slettes.'))
+        return;
+    state = newGame();
+    lastTick = state.savedAt;
+    selected = 0;
+    update();
+    save();
+};
+buildMap();
+const away = Math.max(0, (Date.now() - lastTick) / 1000);
+const offline = earn(away);
+lastTick = Date.now();
+update();
+if (away > 60 && offline >= 1)
+    toast(`Mens du var borte tjente du ${kr(offline)} i leie!`);
+setInterval(tick, 500);
+setInterval(save, 5000);
+window.addEventListener('pagehide', save);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="no">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Min LoL-Klone</title>
+    <style>
+      * { box-sizing: border-box; user-select: none; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #0b1120;
+        overflow: hidden;
+        font-family: system-ui, -apple-system, sans-serif;
+        color: #f8fafc;
+      }
+      #app { width: 100%; height: 100%; }
+
+      /* LoL-inspirert HUD */
+      #hud {
+        position: fixed;
+        bottom: 14px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(15, 23, 42, 0.92);
+        border: 2px solid #475569;
+        border-radius: 12px;
+        padding: 10px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 520px;
+        box-shadow: 0 12px 30px rgba(0,0,0,0.6);
+        z-index: 20;
+      }
+      .hud-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .ability-bar { display: flex; gap: 8px; }
+      .ability-slot {
+        width: 56px;
+        height: 56px;
+        background: #1e293b;
+        border: 2px solid #64748b;
+        border-radius: 8px;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        font-size: 13px;
+      }
+      .ability-slot.ready { border-color: #38bdf8; }
+      .ability-slot.on-cd { opacity: 0.55; border-color: #334155; }
+      .ability-slot span.key { font-size: 11px; color: #94a3b8; }
+      .ability-slot span.cd { font-size: 13px; color: #f8fafc; }
+      .bar-wrap {
+        width: 100%;
+        height: 14px;
+        background: #0f172a;
+        border-radius: 4px;
+        overflow: hidden;
+        border: 1px solid #334155;
+        position: relative;
+      }
+      .bar-fill { height: 100%; transition: width 0.08s linear; }
+      .hp-fill { background: linear-gradient(90deg, #16a34a, #22c55e); }
+      .mana-fill { background: linear-gradient(90deg, #0284c7, #38bdf8); }
+      .bar-label {
+        position: absolute;
+        inset: 0;
+        font-size: 10px;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-shadow: 0 1px 2px #000;
+      }
+      .stats-box {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 12px;
+        color: #e2e8f0;
+        min-width: 110px;
+      }
+      .gold-btn {
+        background: #ca8a04;
+        color: #0f172a;
+        border: none;
+        border-radius: 6px;
+        padding: 6px 10px;
+        font-weight: 800;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .gold-btn:hover { background: #eab308; }
+
+      /* Item Shop modal */
+      #shop {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        background: rgba(15, 23, 42, 0.96);
+        border: 2px solid #eab308;
+        border-radius: 12px;
+        padding: 18px;
+        width: 440px;
+        display: none;
+        z-index: 30;
+        box-shadow: 0 20px 50px rgba(0,0,0,0.75);
+      }
+      #shop.open { display: block; }
+      #shop h2 { margin: 0 0 10px; font-size: 18px; color: #facc15; display: flex; justify-content: space-between; }
+      .shop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .shop-item {
+        background: #1e293b;
+        border: 1px solid #475569;
+        border-radius: 8px;
+        padding: 8px;
+        cursor: pointer;
+        text-align: left;
+        color: #f8fafc;
+      }
+      .shop-item:hover { border-color: #eab308; }
+      .shop-item .cost { color: #facc15; font-weight: 700; font-size: 12px; }
+      .shop-item .desc { color: #94a3b8; font-size: 11px; margin-top: 2px; }
+
+      /* Top banner */
+      #top-info {
+        position: fixed;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid #334155;
+        border-radius: 8px;
+        padding: 6px 14px;
+        font-size: 13px;
+        font-weight: 600;
+        z-index: 20;
+      }
+
+      /* Game Over overlay */
+      #gameover {
+        position: fixed;
+        inset: 0;
+        background: rgba(2, 6, 23, 0.82);
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        z-index: 50;
+      }
+      #gameover.open { display: flex; }
+      #gameover h1 { font-size: 46px; margin: 0; }
+      #gameover button {
+        padding: 12px 24px;
+        font-size: 16px;
+        font-weight: 700;
+        border: none;
+        border-radius: 8px;
+        background: #38bdf8;
+        color: #0f172a;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="top-info">LVL <span id="lbl-lvl">1</span> &nbsp;|&nbsp; CS: <span id="lbl-cs">0</span> &nbsp;|&nbsp; K/D: <span id="lbl-kd">0/0</span> &nbsp;|&nbsp; Høyreklikk: Gå/Angrip &nbsp;|&nbsp; P: Shop</div>
+
+    <div id="hud">
+      <div class="hud-row">
+        <div class="stats-box">
+          <div>AD: <strong id="st-ad">54</strong> &nbsp; AP: <strong id="st-ap">0</strong></div>
+          <div>AS: <strong id="st-as">0.90</strong> &nbsp; MS: <strong id="st-ms">225</strong></div>
+        </div>
+        <div class="ability-bar">
+          <div class="ability-slot ready" id="slot-Q"><span class="key">Q</span><span class="cd" id="cd-Q">Klar</span></div>
+          <div class="ability-slot ready" id="slot-W"><span class="key">W</span><span class="cd" id="cd-W">Klar</span></div>
+          <div class="ability-slot ready" id="slot-E"><span class="key">E</span><span class="cd" id="cd-E">Klar</span></div>
+          <div class="ability-slot ready" id="slot-R"><span class="key">R</span><span class="cd" id="cd-R">Klar</span></div>
+          <div class="ability-slot ready" id="slot-F"><span class="key">F (Flash)</span><span class="cd" id="cd-F">Klar</span></div>
+          <div class="ability-slot ready" id="slot-B"><span class="key">B</span><span class="cd" id="cd-B">Base</span></div>
+        </div>
+        <button class="gold-btn" id="btn-shop">SHOP (P)<br/><span id="lbl-gold">500</span>g</button>
+      </div>
+      <div class="bar-wrap"><div class="bar-fill hp-fill" id="bar-hp" style="width:100%"></div><div class="bar-label" id="lbl-hp">640 / 640</div></div>
+      <div class="bar-wrap"><div class="bar-fill mana-fill" id="bar-mana" style="width:100%"></div><div class="bar-label" id="lbl-mana">480 / 480</div></div>
+    </div>
+
+    <div id="shop">
+      <h2>Item Shop <button class="gold-btn" id="btn-close-shop" style="background:#334155;color:#fff">Lukk (P)</button></h2>
+      <div class="shop-grid" id="shop-grid"></div>
+    </div>
+
+    <div id="gameover">
+      <h1 id="go-title">SEIER!</h1>
+      <button onclick="location.reload()">Spill igjen</button>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

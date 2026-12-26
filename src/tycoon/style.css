@@ -1,0 +1,106 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #0b1120;
+  color: #f8fafc;
+  font-family: system-ui, -apple-system, sans-serif;
+  padding-bottom: 170px;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-weight: 700;
+  color: #0f172a;
+  background: #facc15;
+}
+button:disabled { opacity: 0.4; cursor: default; }
+[hidden] { display: none; }
+
+header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: #0f172a;
+  border-bottom: 1px solid #334155;
+  padding: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px 24px;
+}
+header small { display: block; color: #94a3b8; }
+header strong { font-size: 18px; }
+#reset { background: #334155; color: #f8fafc; font-size: 12px; }
+
+#map {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 14px;
+}
+.district {
+  border: 2px solid var(--color);
+  border-radius: 14px;
+  padding: 10px;
+  background: #111827;
+}
+.district h2 { margin: 0 0 8px; font-size: 14px; color: var(--color); }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 2px;
+  background: #1e293b;
+  color: #f8fafc;
+  border: 2px solid transparent;
+}
+.tile .icon { font-size: 28px; }
+.tile .name { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile .info { font-size: 11px; color: #94a3b8; font-weight: 400; }
+.tile.affordable .info { color: #4ade80; }
+.tile.owned { background: color-mix(in srgb, var(--color) 30%, #1e293b); }
+.tile.owned .info { color: #facc15; }
+.tile.selected { border-color: #f8fafc; }
+
+footer {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: #0f172a;
+  border-top: 1px solid #334155;
+  padding: 12px;
+  text-align: center;
+}
+footer h3 { margin: 0; }
+footer p { margin: 4px 0 10px; color: #cbd5e1; font-size: 13px; }
+footer button { margin: 0 4px; }
+#sell { background: #f87171; }
+
+#toast {
+  position: fixed;
+  top: 90px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #22c55e;
+  color: #052e16;
+  font-weight: 700;
+  padding: 10px 16px;
+  border-radius: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+  z-index: 20;
+  width: max-content;
+  max-width: 90%;
+  text-align: center;
+}
+#toast.show { opacity: 1; }
