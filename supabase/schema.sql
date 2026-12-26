@@ -4,9 +4,18 @@
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   display_name text not null default 'Spiller' check (char_length(display_name) between 1 and 20),
+  invite_code text not null default lower(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12)),
   created_at timestamptz not null default now(),
   online_at timestamptz
 );
+alter table public.profiles add column if not exists invite_code text;
+update public.profiles
+set invite_code = lower(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))
+where invite_code is null;
+alter table public.profiles alter column invite_code
+  set default lower(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));
+alter table public.profiles alter column invite_code set not null;
+create unique index if not exists profiles_invite_code_idx on public.profiles (invite_code);
 
 create table if not exists public.game_saves (
   user_id uuid primary key references public.profiles (id) on delete cascade,
@@ -19,7 +28,7 @@ alter table public.game_saves enable row level security;
 
 drop policy if exists "Authenticated players can read profiles" on public.profiles;
 create policy "Authenticated players can read profiles"
-  on public.profiles for select to authenticated using (true);
+  on public.profiles for select to authenticated using (auth.uid() = id);
 
 drop policy if exists "Players can read their own save" on public.game_saves;
 create policy "Players can read their own save"
@@ -89,7 +98,7 @@ create or replace function public.list_online_players()
 returns table (player_id uuid, display_name text, online boolean)
 language sql
 stable
-security invoker
+security definer
 set search_path = ''
 as $$
   select p.id, p.display_name, coalesce(p.online_at > now() - interval '90 seconds', false)
@@ -101,25 +110,6 @@ $$;
 
 revoke all on function public.list_online_players() from public;
 grant execute on function public.list_online_players() to authenticated;
-
--- Enable realtime updates for online profiles where the default publication exists.
-do $$
-declare
-  table_name text;
-begin
-  if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then return; end if;
-  foreach table_name in array array['profiles', 'player_wallets', 'rewarded_ad_sessions'] loop
-    if not exists (
-      select 1 from pg_publication_tables
-      where pubname = 'supabase_realtime'
-        and schemaname = 'public'
-        and tablename = table_name
-    ) then
-      execute format('alter publication supabase_realtime add table public.%I', table_name);
-    end if;
-  end loop;
-end;
-$$;
 
 -- Server-owned coin wallet. Client code can read balances but cannot write them.
 create table if not exists public.player_wallets (
@@ -149,6 +139,59 @@ create table if not exists public.coin_ledger (
   created_at timestamptz not null default now(),
   unique (user_id, reference)
 );
+
+-- Freeze the existing balance and purchasable inventory into the server wallet
+-- once, before the client can use the wallet APIs. Values are imported from the
+-- save snapshot as it exists at migration time; subsequent saves cannot change
+-- these wallet fields.
+with legacy as (
+  select
+    p.id as user_id,
+    case
+      when coalesce(s.save_data ->> 'coins', '') ~ '^[0-9]+$'
+        then least((s.save_data ->> 'coins')::bigint, 9007199254740991)
+      else 50
+    end as coins,
+    jsonb_build_object(
+      'perks', case when jsonb_typeof(s.save_data -> 'perks') = 'object'
+        then s.save_data -> 'perks' else jsonb_build_object('magnet', 0, 'spekulant', 0, 'explorer', 0) end,
+      'items', case when jsonb_typeof(s.save_data -> 'items') = 'object'
+        then s.save_data -> 'items' else jsonb_build_object('boost', 0, 'reach', 0) end,
+      'tickets', case when jsonb_typeof(s.save_data -> 'tickets') = 'object'
+        then s.save_data -> 'tickets' else jsonb_build_object('5', 0, '10', 0, '24', 0) end,
+      'figures', case when jsonb_typeof(s.save_data -> 'figures') = 'array'
+        then s.save_data -> 'figures' else jsonb_build_array('🚶') end,
+      'vip', case when jsonb_typeof(s.save_data -> 'vip') = 'number'
+        then s.save_data -> 'vip' else '0'::jsonb end,
+      'dailyStreak', case when jsonb_typeof(s.save_data -> 'streak') = 'number'
+        then s.save_data -> 'streak' else '0'::jsonb end,
+      'lastDailyDate', case
+        when coalesce(s.save_data ->> 'lastDaily', '') ~ '^[A-Za-z]{3} [A-Za-z]{3} [0-9]{1,2} [0-9]{4}$'
+          then to_jsonb(to_char(to_date(s.save_data ->> 'lastDaily', 'Dy Mon DD YYYY'), 'YYYY-MM-DD'))
+        else 'null'::jsonb
+      end,
+      'managerUntil', coalesce(s.save_data -> 'managerUntil', '0'::jsonb),
+      'boostUntil', coalesce(s.save_data -> 'boostUntil', '0'::jsonb),
+      'halfBoostUntil', coalesce(s.save_data -> 'halfBoostUntil', '0'::jsonb),
+      'reachUntil', coalesce(s.save_data -> 'reachUntil', '0'::jsonb),
+      'agentsPurchased', case when jsonb_typeof(s.save_data -> 'agents') = 'array'
+        then greatest(jsonb_array_length(s.save_data -> 'agents') - 1, 0) else 0 end
+    ) as entitlements
+  from public.profiles p
+  left join public.game_saves s on s.user_id = p.id
+),
+imported as (
+  insert into public.player_wallets (user_id, coins, entitlements, migrated_at)
+  select user_id, coins, entitlements, now()
+  from legacy
+  on conflict (user_id) do nothing
+  returning user_id, coins
+)
+insert into public.coin_ledger (user_id, delta, balance_after, reason, reference)
+select user_id, coins, coins, 'one-time legacy wallet import', 'legacy-import'
+from imported
+where coins > 0
+on conflict (user_id, reference) do nothing;
 
 create table if not exists public.coin_packs (
   pack_id text primary key,
@@ -199,30 +242,25 @@ create table if not exists public.coin_reward_claims (
 );
 
 insert into public.coin_reward_catalog (reward_id, coins, claim_period) values
-  ('tutorial_kart', 10, 'once'), ('tutorial_forste', 20, 'once'),
-  ('tutorial_leiefeber', 5, 'once'), ('tutorial_tomt', 20, 'once'),
-  ('tutorial_skill', 30, 'once'), ('tutorial_bud', 15, 'once'),
-  ('tutorial_agent', 20, 'once'), ('goal_fem', 100, 'once'),
-  ('goal_niva3', 80, 'once'), ('goal_tjue', 300, 'once'),
-  ('goal_vin', 120, 'once'), ('daily_dag-kjop', 20, 'daily'),
-  ('daily_dag-leie', 10, 'daily'), ('daily_dag-video', 5, 'daily'),
-  ('weekly_uke-kjop', 50, 'weekly'), ('weekly_uke-leie', 40, 'weekly'),
-  ('monthly_fest-kjop', 30, 'monthly'), ('monthly_fest-bud', 30, 'monthly'),
-  ('monthly_fest-agent', 40, 'monthly'), ('monthly_quest', 200, 'monthly'),
-  ('event_top3', 150, 'monthly'),
   ('daily_reward_0', 25, 'daily'), ('daily_reward_1', 0, 'daily'),
   ('daily_reward_2', 40, 'daily'), ('daily_reward_3', 0, 'daily'),
   ('daily_reward_4', 60, 'daily'), ('daily_reward_5', 0, 'daily'),
-  ('daily_reward_6', 150, 'daily'),
-  ('first_property', 10, 'once'), ('property_upgrade', 5, 'monthly')
+  ('daily_reward_6', 150, 'daily')
 on conflict (reward_id) do nothing;
 
-create table if not exists public.invite_reward_claims (
-  user_id uuid not null references public.profiles (id) on delete cascade,
-  invite_number smallint not null check (invite_number between 1 and 5),
+create table if not exists public.referrals (
+  id uuid primary key default gen_random_uuid(),
+  referrer_id uuid not null references public.profiles (id) on delete cascade,
+  referred_user_id uuid not null unique references public.profiles (id) on delete cascade,
+  status text not null default 'pending' check (status in ('pending', 'credited', 'capped')),
   created_at timestamptz not null default now(),
-  primary key (user_id, invite_number)
+  credited_at timestamptz,
+  check (referrer_id <> referred_user_id)
 );
+
+-- Remove the earlier client-callable invite payout, which did not prove that a
+-- friend had actually registered and confirmed an account.
+drop function if exists public.claim_invite_coin_reward();
 
 alter table public.player_wallets enable row level security;
 alter table public.coin_ledger enable row level security;
@@ -231,7 +269,7 @@ alter table public.coin_payment_orders enable row level security;
 alter table public.rewarded_ad_sessions enable row level security;
 alter table public.coin_reward_catalog enable row level security;
 alter table public.coin_reward_claims enable row level security;
-alter table public.invite_reward_claims enable row level security;
+alter table public.referrals enable row level security;
 
 drop policy if exists "Players can read their own wallet" on public.player_wallets;
 create policy "Players can read their own wallet"
@@ -254,9 +292,9 @@ create policy "Coin reward catalog is visible"
 drop policy if exists "Players can read their own reward claims" on public.coin_reward_claims;
 create policy "Players can read their own reward claims"
   on public.coin_reward_claims for select to authenticated using (auth.uid() = user_id);
-drop policy if exists "Players can read their own invite rewards" on public.invite_reward_claims;
-create policy "Players can read their own invite rewards"
-  on public.invite_reward_claims for select to authenticated using (auth.uid() = user_id);
+drop policy if exists "Players can read their own referrals" on public.referrals;
+create policy "Players can read their own referrals"
+  on public.referrals for select to authenticated using (auth.uid() = referrer_id or auth.uid() = referred_user_id);
 
 revoke all on public.player_wallets from anon, authenticated;
 revoke all on public.coin_ledger from anon, authenticated;
@@ -265,9 +303,9 @@ revoke all on public.coin_payment_orders from anon, authenticated;
 revoke all on public.rewarded_ad_sessions from anon, authenticated;
 revoke all on public.coin_reward_catalog from anon, authenticated;
 revoke all on public.coin_reward_claims from anon, authenticated;
-revoke all on public.invite_reward_claims from anon, authenticated;
+revoke all on public.referrals from anon, authenticated;
 grant select on public.player_wallets, public.coin_ledger, public.coin_payment_orders, public.rewarded_ad_sessions to authenticated;
-grant select on public.coin_reward_catalog, public.coin_reward_claims, public.invite_reward_claims to authenticated;
+grant select on public.coin_reward_catalog, public.coin_reward_claims, public.referrals to authenticated;
 grant select on public.coin_packs to anon, authenticated;
 
 drop function if exists public.ensure_player_wallet();
@@ -279,40 +317,11 @@ set search_path = ''
 as $$
 declare
   player uuid := auth.uid();
-  legacy_coins bigint;
-  legacy_state jsonb;
-  legacy_entitlements jsonb;
 begin
   if player is null then raise exception 'Authentication required'; end if;
-
-  if not exists (select 1 from public.player_wallets w where w.user_id = player) then
-    select s.save_data, case
-      when coalesce(s.save_data ->> 'coins', '') ~ '^[0-9]+$'
-        then least((s.save_data ->> 'coins')::bigint, 9007199254740991)
-      else 50
-    end
-    into legacy_state, legacy_coins
-    from public.game_saves s
-    where s.user_id = player;
-
-    legacy_coins := coalesce(legacy_coins, 50);
-    legacy_entitlements := jsonb_build_object(
-      'perks', coalesce(legacy_state -> 'perks', jsonb_build_object('magnet', 0, 'spekulant', 0, 'explorer', 0)),
-      'items', coalesce(legacy_state -> 'items', jsonb_build_object('boost', 0, 'reach', 0)),
-      'tickets', coalesce(legacy_state -> 'tickets', jsonb_build_object('5', 0, '10', 0, '24', 0)),
-      'figures', coalesce(legacy_state -> 'figures', jsonb_build_array('🚶')),
-      'vip', coalesce(legacy_state -> 'vip', '0'::jsonb),
-      'agentsPurchased', greatest(coalesce(jsonb_array_length(legacy_state -> 'agents'), 1) - 1, 0)
-    );
-    insert into public.player_wallets (user_id, coins, entitlements, migrated_at)
-    values (player, legacy_coins, legacy_entitlements, now())
-    on conflict (user_id) do nothing;
-
-    insert into public.coin_ledger (user_id, delta, balance_after, reason, reference)
-    select player, legacy_coins, legacy_coins, 'one-time legacy balance import', 'legacy-import'
-    where legacy_coins > 0
-    on conflict (user_id, reference) do nothing;
-  end if;
+  insert into public.player_wallets (user_id, coins)
+  values (player, 50)
+  on conflict (user_id) do nothing;
 
   return query select w.coins, w.entitlements from public.player_wallets w where w.user_id = player;
 end;
@@ -469,29 +478,33 @@ declare
   wallet_row public.player_wallets%rowtype;
   period text;
   reward_amount bigint;
+  today_key text := to_char(now() at time zone 'UTC', 'YYYY-MM-DD');
+  previous_day text := to_char((now() at time zone 'UTC')::date - 1, 'YYYY-MM-DD');
+  expected_day integer;
+  requested_day integer;
+  last_claim_date text;
+  streak integer;
 begin
   if player is null then raise exception 'Authentication required'; end if;
   select * into wallet_row from public.player_wallets w where w.user_id = player for update;
   if not found then raise exception 'Wallet missing'; end if;
+  if reward_key !~ '^daily_reward_[0-6]$' then
+    raise exception 'This reward requires server-verified game progress';
+  end if;
   select * into reward from public.coin_reward_catalog where reward_id = reward_key;
   if not found then raise exception 'Unknown reward'; end if;
 
-  period := case reward.claim_period
-    when 'once' then 'once'
-    when 'daily' then to_char(now() at time zone 'UTC', 'YYYY-MM-DD')
-    when 'weekly' then to_char(date_trunc('week', now() at time zone 'UTC'), 'YYYY-MM-DD')
-    else to_char(now() at time zone 'UTC', 'YYYY-MM')
-  end;
-  if reward.reward_id like 'daily_reward_%' and exists (
-    select 1
-    from public.coin_reward_claims c
-    where c.user_id = player
-      and c.reward_id like 'daily_reward_%'
-      and c.period_key = period
-  ) then
+  period := today_key;
+  last_claim_date := wallet_row.entitlements ->> 'lastDailyDate';
+  streak := coalesce((wallet_row.entitlements ->> 'dailyStreak')::integer, 0);
+  if last_claim_date = today_key then
     return query select wallet_row.coins, false, wallet_row.entitlements;
     return;
   end if;
+  expected_day := case when last_claim_date = previous_day then streak % 7 else 0 end;
+  requested_day := split_part(reward_key, '_', 3)::integer;
+  if requested_day <> expected_day then raise exception 'This daily reward is not next in the streak'; end if;
+
   insert into public.coin_reward_claims (user_id, reward_id, period_key)
   values (player, reward.reward_id, period)
   on conflict do nothing;
@@ -505,11 +518,10 @@ begin
     reward_amount := reward_amount + coalesce((wallet_row.entitlements ->> 'vip')::integer, 0) * 5;
   end if;
 
-  if reward.reward_id = 'daily_reward_5' then
+  wallet_row.entitlements := jsonb_set(wallet_row.entitlements, '{lastDailyDate}', to_jsonb(today_key), true);
+  wallet_row.entitlements := jsonb_set(wallet_row.entitlements, '{dailyStreak}', to_jsonb(expected_day + 1), true);
+  if requested_day = 5 then
     wallet_row.entitlements := jsonb_set(wallet_row.entitlements, '{items,boost}', to_jsonb(coalesce((wallet_row.entitlements -> 'items' ->> 'boost')::integer, 0) + 1), true);
-  elsif reward.reward_id = 'monthly_quest' then
-    wallet_row.entitlements := jsonb_set(wallet_row.entitlements, '{items,boost}', to_jsonb(coalesce((wallet_row.entitlements -> 'items' ->> 'boost')::integer, 0) + 1), true);
-    wallet_row.entitlements := jsonb_set(wallet_row.entitlements, '{tickets,24}', to_jsonb(coalesce((wallet_row.entitlements -> 'tickets' ->> '24')::integer, 0) + 1), true);
   end if;
 
   wallet_row.coins := wallet_row.coins + reward_amount;
@@ -527,41 +539,6 @@ end;
 $$;
 revoke all on function public.claim_coin_reward(text) from public;
 grant execute on function public.claim_coin_reward(text) to authenticated;
-
-create or replace function public.claim_invite_coin_reward()
-returns table (coins bigint, invites_claimed integer)
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  player uuid := auth.uid();
-  next_invite smallint;
-  balance bigint;
-begin
-  if player is null then raise exception 'Authentication required'; end if;
-  perform 1 from public.player_wallets where user_id = player for update;
-  if not found then raise exception 'Wallet missing'; end if;
-  select coalesce(max(c.invite_number), 0) + 1
-  into next_invite
-  from public.invite_reward_claims c
-  where c.user_id = player;
-  if next_invite > 5 then raise exception 'Invite reward limit reached'; end if;
-
-  insert into public.invite_reward_claims (user_id, invite_number)
-  values (player, next_invite);
-  update public.player_wallets
-  set coins = coins + 50, updated_at = now()
-  where user_id = player
-  returning coins into balance;
-  if balance is null then raise exception 'Wallet missing'; end if;
-  insert into public.coin_ledger (user_id, delta, balance_after, reason, reference)
-  values (player, 50, balance, 'friend invite', 'invite:' || next_invite::text);
-  return query select balance, next_invite::integer;
-end;
-$$;
-revoke all on function public.claim_invite_coin_reward() from public;
-grant execute on function public.claim_invite_coin_reward() to authenticated;
 
 create or replace function public.complete_coin_purchase(
   target_order uuid,
@@ -660,5 +637,137 @@ $$;
 revoke all on function public.complete_rewarded_ad(uuid, text, integer) from public, anon, authenticated;
 grant execute on function public.complete_rewarded_ad(uuid, text, integer) to service_role;
 
+create or replace function public.credit_confirmed_referral(referred uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  referral_row public.referrals%rowtype;
+  inviter_balance bigint;
+  credited_count integer;
+begin
+  select * into referral_row
+  from public.referrals
+  where referred_user_id = referred
+  for update;
+  if not found or referral_row.status <> 'pending' then return; end if;
+
+  insert into public.player_wallets (user_id, coins)
+  values (referral_row.referrer_id, 50)
+  on conflict (user_id) do nothing;
+  select w.coins into inviter_balance
+  from public.player_wallets w
+  where w.user_id = referral_row.referrer_id
+  for update;
+
+  select count(*) into credited_count
+  from public.referrals r
+  where r.referrer_id = referral_row.referrer_id and r.status = 'credited';
+  if credited_count >= 5 then
+    update public.referrals set status = 'capped' where id = referral_row.id;
+    return;
+  end if;
+
+  update public.player_wallets
+  set coins = coins + 50, updated_at = now()
+  where user_id = referral_row.referrer_id
+  returning coins into inviter_balance;
+  insert into public.coin_ledger (user_id, delta, balance_after, reason, reference)
+  values (referral_row.referrer_id, 50, inviter_balance, 'verified friend referral', 'referral:' || referred::text)
+  on conflict (user_id, reference) do nothing;
+  update public.referrals
+  set status = 'credited', credited_at = now()
+  where id = referral_row.id;
+end;
+$$;
+revoke all on function public.credit_confirmed_referral(uuid) from public, anon, authenticated;
+
+create or replace function public.create_player_profile()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  initial_name text;
+  new_invite_code text;
+  referral_code text;
+  referrer uuid;
+begin
+  initial_name := coalesce(
+    nullif(left(new.raw_user_meta_data ->> 'display_name', 20), ''),
+    nullif(left(split_part(new.email, '@', 1), 20), ''),
+    'Spiller'
+  );
+  new_invite_code := lower(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));
+  insert into public.profiles (id, display_name, invite_code)
+  values (new.id, initial_name, new_invite_code)
+  on conflict (id) do nothing;
+
+  referral_code := nullif(trim(new.raw_user_meta_data ->> 'referral_code'), '');
+  if referral_code is not null then
+    select p.id into referrer
+    from public.profiles p
+    where p.invite_code = referral_code and p.id <> new.id;
+    if referrer is not null then
+      insert into public.referrals (referrer_id, referred_user_id)
+      values (referrer, new.id)
+      on conflict (referred_user_id) do nothing;
+    end if;
+  end if;
+
+  if new.email_confirmed_at is not null then
+    perform public.credit_confirmed_referral(new.id);
+  end if;
+  return new;
+end;
+$$;
+
+create or replace function public.on_player_email_confirmed()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if old.email_confirmed_at is null and new.email_confirmed_at is not null then
+    perform public.credit_confirmed_referral(new.id);
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.on_player_email_confirmed() from public, anon, authenticated;
+
+drop trigger if exists on_auth_user_created_profile on auth.users;
+create trigger on_auth_user_created_profile
+  after insert on auth.users
+  for each row execute procedure public.create_player_profile();
+drop trigger if exists on_auth_user_email_confirmed on auth.users;
+create trigger on_auth_user_email_confirmed
+  after update of email_confirmed_at on auth.users
+  for each row execute procedure public.on_player_email_confirmed();
+
 create index if not exists coin_ledger_user_created_idx on public.coin_ledger (user_id, created_at desc);
 create index if not exists payment_orders_user_created_idx on public.coin_payment_orders (user_id, created_at desc);
+
+-- Enable realtime only after every published table exists.
+do $$
+declare
+  table_name text;
+begin
+  if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then return; end if;
+  foreach table_name in array array['profiles', 'player_wallets', 'rewarded_ad_sessions'] loop
+    if to_regclass('public.' || table_name) is not null
+       and not exists (
+         select 1 from pg_publication_tables
+         where pubname = 'supabase_realtime'
+           and schemaname = 'public'
+           and tablename = table_name
+       ) then
+      execute format('alter publication supabase_realtime add table public.%I', table_name);
+    end if;
+  end loop;
+end;
+$$;

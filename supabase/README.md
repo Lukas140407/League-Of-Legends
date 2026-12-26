@@ -51,6 +51,21 @@ account. The game records the player's Kort / Stripe Link / Apple Pay choice as
 their preference; Stripe may still show another available method if the chosen
 one is not supported on that device.
 
+Paid checkout deliberately remains blocked unless the Edge Function secret
+`SERVER_ECONOMY_READY` is set to `true`. Do not enable it yet: property/cash and
+auction actions still run in the browser, so paid coins could otherwise be
+spent against a client-controlled game state.
+
+For sandbox testing only, Stripe `sk_test_` keys can run checkout while
+`SERVER_ECONOMY_READY` is false. Google rewarded ads require
+`GAM_TEST_MODE=true` for a test-only ad unit while the full economy is still
+being migrated. Never use live credentials in this mode.
+
+The legacy coin balance and item/perk entitlements are imported once from the
+existing save when this schema is applied. Those old saves were previously
+editable by the browser, so the historical values cannot be independently
+verified; all later wallet changes use the server ledger.
+
 ## Accounts and sign-in
 
 For email confirmation, set **Authentication → URL Configuration → Site URL**
@@ -60,10 +75,10 @@ Those provider secrets belong only in Supabase.
 
 ## Important boundary
 
-The new wallet, coin-pack payment credits, coin spending catalog, and rewarded-ad
-credits are server-owned and ledgered. Existing property/cash purchases,
-auctions, NPC behavior, rent calculation, and task eligibility still use client
-state. Those systems are not yet fully shared or cheat-proof. The current task
-reward catalog prevents duplicate claims, but server validation of task
-completion still needs to be moved over before treating all progression as
-authoritative multiplayer economy.
+The wallet, coin-pack payment credits, coin spending, daily coin rewards,
+verified referrals, and rewarded-ad credits are server-owned and ledgered.
+Online task coin rewards are temporarily unavailable because task completion is
+still calculated in the browser. Property/cash purchases, auctions, NPC
+behavior, rent calculation, and ownership also remain client-side. The game is
+therefore not yet a fully shared or cheat-proof economy; don't sell paid coin
+packs until those property and cash transactions have also moved server-side.

@@ -6,6 +6,7 @@
 const NETWORK = {
   client: null,
   user: null,
+  inviteCode: null,
   saveTimer: 0,
   presenceTimer: 0,
   wallet: null,
@@ -106,7 +107,7 @@ function setupOnlineAuth() {
       const { data, error } = await NETWORK.client.auth.signUp({
         email,
         password,
-        options: { data: { display_name: displayName } },
+        options: { data: { display_name: displayName, referral_code: new URLSearchParams(location.search).get('ref') ?? '' } },
       });
       if (error) throw error;
       if (!data.session) {
@@ -175,13 +176,19 @@ async function connectOnlinePlayer(user, requestedName = '') {
   if (!NETWORK.client || !user) return;
   networkMessage('Kobler til spillserveren …');
 
-  const { data: profile, error: profileError } = await NETWORK.client
+  let { data: profile, error: profileError } = await NETWORK.client
     .from('profiles')
-    .select('display_name')
+    .select('display_name,invite_code')
     .eq('id', user.id)
     .maybeSingle();
+  if (profileError?.code === 'PGRST204' || /invite_code/i.test(profileError?.message ?? '')) {
+    const fallback = await NETWORK.client.from('profiles').select('display_name').eq('id', user.id).maybeSingle();
+    profile = fallback.data;
+    profileError = fallback.error;
+  }
   if (profileError) throw profileError;
 
+  NETWORK.inviteCode = profile?.invite_code ?? null;
   const displayName = (requestedName || profile?.display_name || user.user_metadata?.display_name || user.email?.split('@')[0] || 'Spiller').slice(0, 20);
   const { data: remote, error: saveError } = await NETWORK.client
     .from('game_saves')
@@ -311,6 +318,8 @@ function applyServerEntitlements(entitlements) {
   for (const key of ['managerUntil', 'halfBoostUntil', 'boostUntil', 'reachUntil']) {
     if (Number.isFinite(Number(entitlements[key]))) state[key] = Number(entitlements[key]);
   }
+  if (Number.isFinite(Number(entitlements.dailyStreak))) state.streak = Number(entitlements.dailyStreak);
+  if (entitlements.lastDailyDate) state.lastDaily = new Date(`${entitlements.lastDailyDate}T12:00:00Z`).toDateString();
   if (Array.isArray(entitlements.figures) && entitlements.figures.length) state.figures = entitlements.figures;
   state.eventBought = { ...state.eventBought };
   for (const [key, count] of Object.entries(entitlements)) {
@@ -327,11 +336,15 @@ async function refreshWallet(silent = false) {
   }
   const wallet = Array.isArray(ensured) ? ensured[0] : ensured;
   if (!wallet) return null;
-  const [{ data: packs }, { count: invitesClaimed }] = await Promise.all([
+  const [packResult, referralResult] = await Promise.all([
     NETWORK.client.from('coin_packs').select('pack_id,coins,price_nok,enabled').eq('enabled', true).order('coins'),
-    NETWORK.client.from('invite_reward_claims').select('invite_number', { count: 'exact', head: true }).eq('user_id', NETWORK.user.id),
+    NETWORK.client.from('referrals').select('id', { count: 'exact', head: true }).eq('referrer_id', NETWORK.user.id).eq('status', 'credited'),
   ]);
-  const result = { ...wallet, packs: packs ?? [], invites_claimed: invitesClaimed ?? 0 };
+  if (packResult.error || referralResult.error) {
+    if (!silent) networkMessage(packResult.error?.message || referralResult.error?.message || 'Kunne ikke laste serverkontoen.');
+    return null;
+  }
+  const result = { ...wallet, packs: packResult.data ?? [], invites_claimed: referralResult.count ?? 0 };
   applyWallet(result);
   return result;
 }
@@ -382,24 +395,9 @@ async function claimOnlineCoinReward(rewardId) {
   return { ok: Boolean(claimed), coins: state.coins };
 }
 
-async function claimOnlineInviteReward() {
-  if (!onlineAccountActive() || !NETWORK.walletReady) return { ok: false };
-  const { data, error } = await NETWORK.client.rpc('claim_invite_coin_reward');
-  if (error) {
-    toast(error.message || 'Invitasjonsbelønningen kunne ikke hentes.');
-    return { ok: false };
-  }
-  const result = Array.isArray(data) ? data[0] : data;
-  state.coins = Number(result.coins);
-  state.invitesSent = Number(result.invites_claimed);
-  if (NETWORK.wallet) NETWORK.wallet.invites_claimed = state.invitesSent;
-  save();
-  updateLive();
-  return { ok: true, count: state.invitesSent };
-}
-
 async function startCoinCheckout(packId, method) {
   if (!onlineAccountActive()) return toast('Logg inn for å kjøpe coins.');
+  if (!NETWORK.walletReady) return toast('Serverens coin-konto er ikke klar ennå.');
   const { data, error } = await NETWORK.client.functions.invoke('create-coin-checkout', {
     body: { pack_id: String(packId), method },
   });

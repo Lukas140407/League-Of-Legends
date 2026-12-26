@@ -303,13 +303,11 @@ function taskStatus(task) {
 
 async function claimTask(task) {
   if (taskStatus(task) !== 'ready') return;
-  const period = { tutorial: 'tutorial', day: 'daily', week: 'weekly', goal: 'goal', month: 'monthly' }[task.period];
   if (onlineAccountActive() && NETWORK.walletReady) {
-    const reward = await claimOnlineCoinReward(`${period}_${task.id}`);
-    if (!reward.ok) return;
-  } else {
-    state.coins += task.coins;
+    toast('Oppgavebelønninger blir aktivert når serveren kan kontrollere oppgavefremgangen.');
+    return;
   }
+  state.coins += task.coins;
   claimedList(task).push(task.id);
   if (task.cash) receive(task.cash);
   periodData('month').done++;
@@ -336,11 +334,9 @@ function eventRanking(key = periodKey('month'), score = eventScore()) {
 function closeEvent(data) {
   const rank = eventRanking(data.key, eventScore(data)).findIndex((e) => e.me) + 1;
   const reward = rank === 1 ? 300 : rank <= 3 ? 150 : 0;
-  if (reward > 0) {
-    if (onlineAccountActive() && NETWORK.walletReady) void claimOnlineCoinReward('event_top3');
-    else state.coins += reward;
-  }
-  notify('Arrangementet er over', `Du endte på #${rank}${reward ? ` og fikk ${reward} coins` : ''}.`);
+  const serverWallet = onlineAccountActive() && NETWORK.walletReady;
+  if (reward > 0 && !serverWallet) state.coins += reward;
+  notify('Arrangementet er over', `Du endte på #${rank}${reward && !serverWallet ? ` og fikk ${reward} coins` : ''}.`);
 }
 
 // --- Land, fylke og by ---

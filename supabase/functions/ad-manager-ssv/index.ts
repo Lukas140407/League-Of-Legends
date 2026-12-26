@@ -70,6 +70,9 @@ async function verifyCallback(url: URL) {
 
 Deno.serve(async (request) => {
   if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 });
+  if (Deno.env.get('SERVER_ECONOMY_READY') !== 'true' && Deno.env.get('GAM_TEST_MODE') !== 'true') {
+    return new Response('Rewarded ads are not enabled yet', { status: 503 });
+  }
   try {
     const params = await verifyCallback(new URL(request.url));
     const sessionId = params.get('custom_data');

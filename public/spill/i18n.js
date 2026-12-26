@@ -260,6 +260,10 @@ const ENGLISH = {
   'alle tre oppgraderingene': 'all three upgrades',
   'alle tre oppgraderinger': 'all three upgrades',
   'Inviter venner': 'Invite friends',
+  'Få 50 coins når en venn oppretter konto via lenken og bekrefter e-posten. Maks 5 venner.': 'Earn 50 coins when a friend creates an account through your link and confirms their email. Maximum 5 friends.',
+  'Venner bekreftet': 'Friends confirmed',
+  'Invitasjon sendt. Belønningen kommer når vennen bekrefter kontoen.': 'Invitation sent. The reward arrives when your friend confirms their account.',
+  'Invitasjonen ble delt, men serverbelønningen er ikke klar ennå.': 'The invitation was shared, but server rewards are not ready yet.',
   'Gi bud': 'Place bid',
   'Alle invitasjoner brukt': 'All invites used',
   '50 coins per venn · Maks 5 venner': '50 coins per friend · Maximum 5 friends',
@@ -270,6 +274,8 @@ const ENGLISH = {
   'Online-spiller': 'Online player',
   'Online-innlogging': 'Online sign-in',
   'Online-spillere': 'Online players',
+  'Online-belønningen venter på serverkontroll av oppgaven.': 'The online reward is waiting for server verification of the task.',
+  'Oppgavebelønninger blir aktivert når serveren kan kontrollere oppgavefremgangen.': 'Task rewards will be enabled once the server can verify task progress.',
   'Logg inn': 'Sign in',
   'Opprett konto': 'Create account',
   'Brukernavn': 'Username',
@@ -371,6 +377,7 @@ const ENGLISH = {
 };
 
 const EN_DYNAMIC = [
+  [/^Venner bekreftet (.+) av (.+)$/, '$1 of $2 friends confirmed'],
   [/^Invitert (.+) av (.+)$/, '$1 of $2 friends invited'],
   [/^Invitasjon sendt · \+(.+) coins$/, 'Invite sent · +$1 coins'],
   [/^Innlogging med (.+) er ikke koblet til ennå\. Bruk «Ny spiller» eller «Eksisterende spiller»\.?$/, 'Sign-in with $1 is not connected yet. Use “New player” or “Existing player”.'],

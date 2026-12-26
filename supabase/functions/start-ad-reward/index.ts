@@ -9,6 +9,9 @@ Deno.serve(async (request) => {
 
   try {
     const { client, user } = await authenticatedClient(request);
+    if (Deno.env.get('SERVER_ECONOMY_READY') !== 'true' && Deno.env.get('GAM_TEST_MODE') !== 'true') {
+      return json({ error: 'Rewarded ads are disabled until game rewards are server-validated' }, 503);
+    }
     const adUnitPath = Deno.env.get('GAM_AD_UNIT_PATH');
     if (!adUnitPath) return json({ error: 'Rewarded video ads are not configured yet' }, 503);
     const { error: walletError } = await client.rpc('ensure_player_wallet');

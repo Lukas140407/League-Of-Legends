@@ -140,11 +140,7 @@ function addShares(p, share) {
   // Coins og oppgaver teller bare første gang, så de ikke kan hentes ved å selge og kjøpe igjen
   if (!state.rewarded[id]) {
     state.rewarded[id] = true;
-    if (onlineAccountActive() && NETWORK.walletReady) {
-      void claimOnlineCoinReward('first_property');
-    } else {
-      state.coins += 10;
-    }
+    if (!onlineAccountActive() || !NETWORK.walletReady) state.coins += 10;
     addStat('bought');
   }
   regionAt(coords).then((region) => {
@@ -219,11 +215,7 @@ async function upgradeProperty(id) {
   accrue();
   state.money -= upgradePrice(p);
   p.level++;
-  if (onlineAccountActive() && NETWORK.walletReady) {
-    await claimOnlineCoinReward('property_upgrade');
-  } else {
-    state.coins += 5;
-  }
+  if (!onlineAccountActive() || !NETWORK.walletReady) state.coins += 5;
   changed();
 }
 

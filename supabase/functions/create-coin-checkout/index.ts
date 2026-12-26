@@ -17,6 +17,9 @@ Deno.serve(async (request) => {
     const stripeKey = Deno.env.get('STRIPE_SECRET_KEY');
     const gameUrl = Deno.env.get('GAME_URL');
     if (!stripeKey || !gameUrl) return json({ error: 'Payments are not configured yet' }, 503);
+    if (Deno.env.get('SERVER_ECONOMY_READY') !== 'true' && !stripeKey.startsWith('sk_test_')) {
+      return json({ error: 'Live payments are disabled until all game transactions are server-validated' }, 503);
+    }
 
     const { error: walletError } = await client.rpc('ensure_player_wallet');
     if (walletError) throw walletError;

@@ -399,20 +399,29 @@ function taskCard(task) {
   if (task.period === 'day' || task.period === 'week') head.append(countdown(periodEnd(task.period), '⏱ '));
   const reward = [task.coins && `${task.coins} 🪙`, task.cash && kr(task.cash)].filter(Boolean).join(' + ');
   const foot = element('div', 'task-foot');
+  const serverRewardPending = onlineAccountActive() && NETWORK.walletReady && status === 'ready';
   foot.append(
     element('span', 'grow', `${reward} · ${num(done)} av ${num(task.goal)}`),
     button(status === 'claimed' ? 'Hentet ✓' : 'Hent', async () => {
       await claimTask(task);
       changed();
-    }, status !== 'ready'),
+    }, status !== 'ready' || serverRewardPending),
   );
-  node.append(head, element('strong', '', `${task.icon} ${task.title}`), element('small', '', task.text), bar(done / task.goal), foot);
+  node.append(
+    head,
+    element('strong', '', `${task.icon} ${task.title}`),
+    element('small', '', task.text),
+    bar(done / task.goal),
+    foot,
+    ...(serverRewardPending ? [element('small', 'note', 'Online-belønningen venter på serverkontroll av oppgaven.')] : []),
+  );
   return node;
 }
 
 function monthlyCard() {
   const data = periodData('month');
   const claimed = data.claimed.includes('monthly');
+  const serverRewardPending = onlineAccountActive() && NETWORK.walletReady;
   const node = element('div', 'monthly');
   node.append(
     element('strong', '', '🏅 Månedens oppdrag'),
@@ -423,8 +432,7 @@ function monthlyCard() {
     button(claimed ? 'Hentet ✓' : 'Hent belønning', async () => {
       if (claimed || data.done < MONTHLY_GOAL) return;
       if (onlineAccountActive() && NETWORK.walletReady) {
-        const result = await claimOnlineCoinReward('monthly_quest');
-        if (!result.ok) return;
+        return toast('Oppgavebelønninger blir aktivert når serveren kan kontrollere oppgavefremgangen.');
       } else {
         state.coins += 200;
         state.items.boost++;
@@ -432,7 +440,10 @@ function monthlyCard() {
       }
       data.claimed.push('monthly');
       changed();
-    }, claimed || data.done < MONTHLY_GOAL),
+    }, claimed || data.done < MONTHLY_GOAL || (serverRewardPending && data.done >= MONTHLY_GOAL)),
+    ...(serverRewardPending && data.done >= MONTHLY_GOAL
+      ? [element('small', 'note', 'Online-belønningen venter på serverkontroll av oppgaven.')]
+      : []),
   );
   return node;
 }
@@ -485,7 +496,13 @@ RENDER.friends = () => {
   const share = async () => {
     const sent = Math.min(INVITE_LIMIT, Math.max(0, Number(state.invitesSent) || 0));
     if (sent >= INVITE_LIMIT) return toast('Du har nådd grensen på 5 invitasjoner.');
-    const data = { title: 'Eiendomsbaronen', text: 'Bli med og kjøp eiendommer i den virkelige verden!', url: location.protocol === 'file:' ? undefined : location.href };
+    const inviteUrl = location.protocol === 'file:' ? null : new URL(location.href);
+    if (inviteUrl && NETWORK.inviteCode) inviteUrl.searchParams.set('ref', NETWORK.inviteCode);
+    const data = {
+      title: 'Eiendomsbaronen',
+      text: 'Bli med og kjøp eiendommer i den virkelige verden!',
+      url: inviteUrl?.toString(),
+    };
     try {
       if (navigator.share) {
         await navigator.share(data);
@@ -495,14 +512,15 @@ RENDER.friends = () => {
         return toast('Deling støttes ikke i denne nettleseren.');
       }
       if (onlineAccountActive() && NETWORK.walletReady) {
-        const reward = await claimOnlineInviteReward();
-        if (!reward.ok) return;
+        await refreshWallet(true);
+        state.invitesSent = Number(NETWORK.wallet?.invites_claimed ?? state.invitesSent);
+        toast('Invitasjon sendt. Belønningen kommer når vennen bekrefter kontoen.');
+      } else if (onlineAccountActive()) {
+        toast('Invitasjonen ble delt, men serverbelønningen er ikke klar ennå.');
       } else {
-        state.invitesSent = sent + 1;
-        state.coins += INVITE_REWARD;
+        toast('Inviter en venn fra en online-konto for å få coins.');
       }
       save();
-      toast(`Invitasjon sendt · +${INVITE_REWARD} coins`);
       renderPage();
     } catch (error) {
       if (error?.name !== 'AbortError') toast('Kunne ikke dele invitasjonen.');
@@ -517,7 +535,7 @@ RENDER.friends = () => {
   );
   intro.lastElementChild.append(
     element('strong', '', 'Inviter venner'),
-    element('p', 'note', 'Del spillet med en venn og få coins når invitasjonen er sendt.'),
+    element('p', 'note', 'Få 50 coins når en venn oppretter konto via lenken og bekrefter e-posten. Maks 5 venner.'),
   );
   const inviteButton = button(
     sent >= INVITE_LIMIT ? 'Alle invitasjoner brukt' : 'Inviter venner',
@@ -528,7 +546,7 @@ RENDER.friends = () => {
   const reward = element('strong', 'invite-reward', '50 coins per venn · Maks 5 venner');
   const progress = element('div', 'invite-progress');
   progress.append(
-    element('span', '', `Invitert ${sent} av ${INVITE_LIMIT}`),
+    element('span', '', `Venner bekreftet ${sent} av ${INVITE_LIMIT}`),
     element('strong', '', `${sent * INVITE_REWARD} / ${INVITE_LIMIT * INVITE_REWARD} 🪙`),
   );
   const meter = element('div', 'invite-meter');
