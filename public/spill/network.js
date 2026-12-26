@@ -29,7 +29,7 @@ function networkMessage(message) {
 async function serverErrorMessage(error) {
   try {
     const response = error?.context;
-    if (response instanceof Response) {
+    if (response && typeof response.clone === 'function') {
       const body = await response.clone().json();
       if (typeof body?.error === 'string') return body.error;
     }

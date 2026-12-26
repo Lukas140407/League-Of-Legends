@@ -40,5 +40,13 @@ export async function authenticatedClient(request: Request): Promise<{ client: S
 }
 
 export function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Unexpected server error';
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === 'object') {
+    const details = error as Record<string, unknown>;
+    const message = typeof details.message === 'string' ? details.message : 'Server request failed';
+    const code = typeof details.code === 'string' ? ` [${details.code}]` : '';
+    const hint = typeof details.hint === 'string' ? ` ${details.hint}` : '';
+    return `${message}${code}${hint}`;
+  }
+  return 'Unexpected server error';
 }

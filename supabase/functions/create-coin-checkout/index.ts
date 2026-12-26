@@ -80,6 +80,8 @@ Deno.serve(async (request) => {
 
     return json({ checkout_url: session.url });
   } catch (error) {
-    return json({ error: errorMessage(error) }, 400);
+    const message = errorMessage(error);
+    console.error('create-coin-checkout failed:', message);
+    return json({ error: message }, message === 'Authentication required' ? 401 : 500);
   }
 });
