@@ -26,6 +26,19 @@ function networkMessage(message) {
   if (node) node.textContent = translateText(message);
 }
 
+async function serverErrorMessage(error) {
+  try {
+    const response = error?.context;
+    if (response instanceof Response) {
+      const body = await response.clone().json();
+      if (typeof body?.error === 'string') return body.error;
+    }
+  } catch {
+    // Keep the SDK error when the response is not JSON.
+  }
+  return error?.message || 'Server request failed.';
+}
+
 function setupOnlineAuth() {
   const signIn = document.getElementById('btn-online-login');
   const signUp = document.getElementById('btn-online-signup');
@@ -396,13 +409,23 @@ async function claimOnlineCoinReward(rewardId) {
 }
 
 async function startCoinCheckout(packId, method) {
-  if (!onlineAccountActive()) return toast('Logg inn for å kjøpe coins.');
+  if (!NETWORK.client) return toast('Online-serveren er ikke koblet til.');
+  const { data: sessionData, error: sessionError } = await NETWORK.client.auth.getSession();
+  const accessToken = sessionData?.session?.access_token;
+  if (sessionError || !accessToken) {
+    NETWORK.user = null;
+    state.loggedIn = false;
+    $('auth').hidden = false;
+    return toast('Du må logge inn med nettkontoen din før du kjøper coins.');
+  }
+  NETWORK.user = sessionData.session.user;
   if (!NETWORK.walletReady) return toast('Serverens coin-konto er ikke klar ennå.');
   const { data, error } = await NETWORK.client.functions.invoke('create-coin-checkout', {
+    headers: { Authorization: `Bearer ${accessToken}` },
     body: { pack_id: String(packId), method },
   });
   if (error || !data?.checkout_url) {
-    toast(error?.message || data?.error || 'Betaling er ikke satt opp ennå.');
+    toast(error ? await serverErrorMessage(error) : data?.error || 'Betaling er ikke satt opp ennå.');
     return;
   }
   location.assign(data.checkout_url);
@@ -468,8 +491,13 @@ async function waitForAdReward(sessionId) {
 async function startRewardedVideoAd() {
   if (!onlineAccountActive()) return toast('Logg inn for å se en belønningsvideo.');
   if (!NETWORK.walletReady) return toast('Serverens coin-konto er ikke klar ennå.');
-  const { data: session, error } = await NETWORK.client.functions.invoke('start-ad-reward');
-  if (error || !session?.ad_unit_path) return toast(error?.message || 'Belønningsvideo er ikke satt opp ennå.');
+  const { data: authData, error: authError } = await NETWORK.client.auth.getSession();
+  const accessToken = authData?.session?.access_token;
+  if (authError || !accessToken) return toast('Logg inn med nettkontoen din før du ser video.');
+  const { data: session, error } = await NETWORK.client.functions.invoke('start-ad-reward', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (error || !session?.ad_unit_path) return toast(error ? await serverErrorMessage(error) : 'Belønningsvideo er ikke satt opp ennå.');
   try {
     await loadGooglePublisherTag();
     window.googletag.cmd.push(() => {
