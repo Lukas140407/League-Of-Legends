@@ -52,9 +52,6 @@ function answerCookies(accept) {
   pendingStep = null;
 }
 
-// Lagringer fra før innloggingen kom, regnes også som en spiller
-const hasProfile = () => state.registered || state.name !== 'Spiller' || ownedList().length > 0;
-
 function accepted() {
   if ($('accept').checked) return true;
   $('auth-message').textContent = 'Du må godta regelverket først.';
@@ -85,41 +82,12 @@ function deleteData() {
   location.reload();
 }
 
-function newPlayer(playerName) {
-  Object.assign(state, freshState(), { name: playerName, cookies: state.cookies });
-  selectedId = null;
-  shownLevel = 0;
-  for (const node of auctionNodes.values()) node.remove();
-  auctionNodes.clear();
-  if (meMarker) meMarker.getElement().textContent = state.figure;
-  applySettings();
-  tickMarket();
-  renderMap();
-  enterGame();
-}
-
 function setupAuth() {
   $('btn-accept').onclick = () => answerCookies(true);
   $('btn-decline').onclick = () => answerCookies(false);
   for (const node of document.querySelectorAll('[data-info]')) node.onclick = () => showInfo(node.dataset.info);
   $('info-close').onclick = () => ($('info').hidden = true);
   $('contact').textContent = SUPPORT_EMAIL ? `Send e-post til ${SUPPORT_EMAIL}` : 'Kontaktadressen er ikke satt opp ennå.';
-  for (const node of document.querySelectorAll('[data-provider]')) {
-    node.onclick = () => askCookies(() => {
-      $('auth-message').textContent = `Innlogging med ${node.dataset.provider} er ikke koblet til ennå. Bruk «Ny spiller» eller «Eksisterende spiller».`;
-    });
-  }
-  $('btn-existing').onclick = () => {
-    if (!hasProfile()) return void ($('auth-message').textContent = 'Ingen spiller er lagret på denne enheten. Velg «Ny spiller».');
-    if (accepted()) askCookies(enterGame);
-  };
-  $('btn-new').onclick = () => {
-    const playerName = $('new-name').value.trim();
-    if (!playerName) return void ($('auth-message').textContent = 'Skriv inn et spillernavn.');
-    if (!accepted()) return;
-    if (hasProfile() && !confirm(`Dette sletter spilleren «${state.name}» på denne enheten. Fortsette?`)) return;
-    askCookies(() => newPlayer(playerName));
-  };
   setupOnlineAuth();
 }
 
@@ -227,10 +195,9 @@ tickMarket();
 showPage('dashboard');
 
 // Husket innlogging hopper over startmenyen
-const remembered = state.loggedIn && state.cookies;
+const remembered = onlineAccountActive() && state.loggedIn && state.cookies;
 $('auth').hidden = remembered;
 $('accept').checked = state.registered && state.cookies;
-if (hasProfile()) $('btn-existing').textContent = `Eksisterende spiller: ${state.name}`;
 showLoading(0, remembered ? 100 : LOGIN_STOP);
 
 setInterval(tick, 1000);

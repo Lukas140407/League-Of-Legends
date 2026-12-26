@@ -69,7 +69,9 @@ function setupOnlineAuth() {
   const createOnlineAccount = async () => {
     const email = document.getElementById('online-email').value.trim();
     const password = document.getElementById('online-password').value;
-    const displayName = document.getElementById('new-name').value.trim() || state.name;
+    const displayName = state.name !== 'Spiller'
+      ? state.name.slice(0, 20)
+      : `Spiller-${String(state.playerId).slice(0, 4).toUpperCase()}`;
     if (!email || !password) return networkMessage('Skriv inn e-post og passord.');
     if (password.length < 8) return networkMessage('Passordet må ha minst 8 tegn.');
     signUp.disabled = true;
