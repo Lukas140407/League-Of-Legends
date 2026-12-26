@@ -307,6 +307,9 @@ revoke all on public.referrals from anon, authenticated;
 grant select on public.player_wallets, public.coin_ledger, public.coin_payment_orders, public.rewarded_ad_sessions to authenticated;
 grant select on public.coin_reward_catalog, public.coin_reward_claims, public.referrals to authenticated;
 grant select on public.coin_packs to anon, authenticated;
+grant select on public.coin_packs to service_role;
+grant select, insert, update on public.coin_payment_orders, public.rewarded_ad_sessions to service_role;
+grant select, insert, update on public.player_wallets, public.coin_ledger to service_role;
 
 drop function if exists public.ensure_player_wallet();
 create or replace function public.ensure_player_wallet()
