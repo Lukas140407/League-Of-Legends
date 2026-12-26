@@ -44,7 +44,7 @@ Koden ligger i `public/spill/`:
 - `i18n.js`: språkvelger og oversettelser.
 - `network.js`: Supabase-innlogging, skylagring og online-spillerliste.
 
-Uten Supabase-oppsett lagres fremgangen bare i nettleseren, og motspillerne er datastyrte. Supabase kan kobles til for spillerkontoer, skylagring og en oversikt over aktive spillere. Apple/Facebook/Google-innlogging, betaling og ekte reklamevideoer er ikke koblet til.
+Uten Supabase-oppsett lagres fremgangen bare i nettleseren, og motspillerne er datastyrte. Supabase kan kobles til for spillerkontoer, skylagring og en oversikt over aktive spillere. Apple/Facebook/Google-knappene krever at OAuth-leverandørene settes opp i Supabase. Betaling og ekte reklamevideoer er ikke koblet til.
 
 ### Online-server
 

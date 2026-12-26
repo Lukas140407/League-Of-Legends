@@ -12,6 +12,10 @@ private cloud saves, and a shared online-player list.
    **Site URL** and **Redirect URLs**. Add the local game URL too if testing locally.
 6. Publish the static site again. Players can then create accounts with email
    and password, sign in on another device, and see the online-player directory.
+7. To use Apple, Facebook, or Google sign-in, enable each provider under
+   **Authentication → Sign In / Providers** and add that provider's OAuth
+   credentials in Supabase. Provider secrets belong only in the Supabase
+   dashboard, never in `public/spill/`.
 
 ## Current multiplayer boundary
 

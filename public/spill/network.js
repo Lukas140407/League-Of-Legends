@@ -23,11 +23,26 @@ function networkMessage(message) {
 function setupOnlineAuth() {
   const signIn = document.getElementById('btn-online-login');
   const signUp = document.getElementById('btn-online-signup');
-  if (!signIn || !signUp) return;
+  const signupModal = document.getElementById('signup-modal');
+  const signupForm = document.getElementById('signup-form');
+  const signupMessage = document.getElementById('signup-message');
+  const createAccount = document.getElementById('btn-create-account');
+  if (!signIn || !signUp || !signupModal || !signupForm) return;
+
+  const closeSignup = () => {
+    signupModal.hidden = true;
+    signupMessage.textContent = '';
+  };
+  document.getElementById('btn-signup-close').onclick = closeSignup;
+  document.getElementById('btn-signup-cancel').onclick = closeSignup;
+  signupModal.onclick = (event) => {
+    if (event.target === signupModal) closeSignup();
+  };
 
   if (!networkConfigured()) {
     signIn.disabled = true;
     signUp.disabled = true;
+    for (const button of document.querySelectorAll('[data-provider]')) button.disabled = true;
     networkMessage('Online server er ikke koblet til ennå. Følg oppsettet i README.');
     return;
   }
@@ -67,14 +82,21 @@ function setupOnlineAuth() {
   };
 
   const createOnlineAccount = async () => {
-    const email = document.getElementById('online-email').value.trim();
-    const password = document.getElementById('online-password').value;
-    const displayName = state.name !== 'Spiller'
-      ? state.name.slice(0, 20)
-      : `Spiller-${String(state.playerId).slice(0, 4).toUpperCase()}`;
-    if (!email || !password) return networkMessage('Skriv inn e-post og passord.');
-    if (password.length < 8) return networkMessage('Passordet må ha minst 8 tegn.');
-    signUp.disabled = true;
+    const displayName = document.getElementById('signup-username').value.trim();
+    const email = document.getElementById('signup-email').value.trim();
+    const password = document.getElementById('signup-password').value;
+    const repeatedPassword = document.getElementById('signup-password-confirm').value;
+    if (!displayName) return void (signupMessage.textContent = translateText('Velg et brukernavn.'));
+    if (!email) return void (signupMessage.textContent = translateText('Skriv inn e-postadressen din.'));
+    if (password.length < 8) return void (signupMessage.textContent = translateText('Passordet må ha minst 8 tegn.'));
+    if (password !== repeatedPassword) return void (signupMessage.textContent = translateText('Passordene stemmer ikke overens.'));
+    if (!document.getElementById('signup-cookies').checked) {
+      return void (signupMessage.textContent = translateText('Du må godta cookies for å opprette konto.'));
+    }
+
+    createAccount.disabled = true;
+    state.cookies = true;
+    save();
     try {
       const { data, error } = await NETWORK.client.auth.signUp({
         email,
@@ -83,14 +105,16 @@ function setupOnlineAuth() {
       });
       if (error) throw error;
       if (!data.session) {
+        closeSignup();
         networkMessage('Konto opprettet. Bekreft e-posten din, og logg deretter inn.');
         return;
       }
+      closeSignup();
       await connectOnlinePlayer(data.user, displayName);
     } catch (error) {
-      networkMessage(error.message || 'Kunne ikke opprette konto.');
+      signupMessage.textContent = translateText(error.message || 'Kunne ikke opprette konto.');
     } finally {
-      signUp.disabled = false;
+      createAccount.disabled = false;
     }
   };
 
@@ -100,8 +124,39 @@ function setupOnlineAuth() {
   };
   signUp.onclick = () => {
     if (!accepted()) return;
-    askCookies(() => void createOnlineAccount());
+    document.getElementById('signup-username').value = '';
+    document.getElementById('signup-email').value = document.getElementById('online-email').value.trim();
+    document.getElementById('signup-password').value = '';
+    document.getElementById('signup-password-confirm').value = '';
+    document.getElementById('signup-cookies').checked = false;
+    signupMessage.textContent = '';
+    signupModal.hidden = false;
+    document.getElementById('signup-username').focus();
   };
+  signupForm.onsubmit = (event) => {
+    event.preventDefault();
+    void createOnlineAccount();
+  };
+  for (const button of document.querySelectorAll('[data-provider]')) {
+    button.onclick = () => {
+      if (!accepted()) return;
+      const startSocialSignIn = async () => {
+        button.disabled = true;
+        try {
+          const { error } = await NETWORK.client.auth.signInWithOAuth({
+            provider: button.dataset.provider,
+            options: { redirectTo: `${location.origin}${location.pathname}` },
+          });
+          if (error) throw error;
+        } catch (error) {
+          networkMessage(error.message || 'Denne innloggingen er ikke konfigurert ennå.');
+        } finally {
+          button.disabled = false;
+        }
+      };
+      askCookies(() => void startSocialSignIn());
+    };
+  }
 
   NETWORK.client.auth.getSession().then(({ data, error }) => {
     if (error) return networkMessage('Kunne ikke hente nettkontoen.');

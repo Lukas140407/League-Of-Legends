@@ -210,16 +210,18 @@
         <h1>Eiendomsbaronen</h1>
         <p class="note">Kjøp eiendommer i den virkelige verden.</p>
         <section class="online-auth" aria-labelledby="online-title">
-          <h2 id="online-title">Online-innlogging</h2>
-          <p class="note">Opprett konto eller logg inn for å lagre spillet på nett.</p>
-          <p class="note">Spillernavnet lages automatisk og kan endres i profilen senere.</p>
+          <h2 id="online-title">Logg inn</h2>
           <input type="email" id="online-email" autocomplete="email" placeholder="E-post" aria-label="E-post" />
           <input type="password" id="online-password" autocomplete="current-password" placeholder="Passord (minst 8 tegn)" aria-label="Passord" />
-          <div class="duo">
-            <button type="button" class="dark" id="btn-online-login">Logg inn online</button>
-            <button type="button" id="btn-online-signup">Opprett nettkonto</button>
-          </div>
+          <button type="button" id="btn-online-login">Logg inn</button>
+          <button type="button" class="dark" id="btn-online-signup">Opprett konto</button>
           <p id="online-message" class="note" role="status" aria-live="polite"></p>
+          <div class="social-divider"><span>eller logg inn med</span></div>
+          <div class="social-logins">
+            <button type="button" class="social apple" data-provider="apple">Apple</button>
+            <button type="button" class="social facebook" data-provider="facebook">Facebook</button>
+            <button type="button" class="social" data-provider="google">Google</button>
+          </div>
         </section>
         <label class="accept">
           <input type="checkbox" id="accept" />
@@ -228,6 +230,29 @@
         <div id="auth-message" role="alert"></div>
       </div>
       <footer><button type="button" class="small" data-info="support">Support</button></footer>
+    </div>
+
+    <div id="signup-modal" class="popup" role="dialog" aria-modal="true" aria-labelledby="signup-title" hidden>
+      <form class="window" id="signup-form">
+        <button type="button" class="dark signup-close" id="btn-signup-close" aria-label="Lukk">✕</button>
+        <h2 id="signup-title">Opprett konto</h2>
+        <p class="note">Lag en konto for å lagre spillet på nett.</p>
+        <label class="note" for="signup-username">Brukernavn</label>
+        <input type="text" id="signup-username" maxlength="20" autocomplete="nickname" placeholder="Velg brukernavn" required />
+        <label class="note" for="signup-email">E-post</label>
+        <input type="email" id="signup-email" autocomplete="email" placeholder="E-postadresse" required />
+        <label class="note" for="signup-password">Passord</label>
+        <input type="password" id="signup-password" autocomplete="new-password" placeholder="Minst 8 tegn" required />
+        <label class="note" for="signup-password-confirm">Gjenta passord</label>
+        <input type="password" id="signup-password-confirm" autocomplete="new-password" placeholder="Gjenta passord" required />
+        <label class="accept signup-consent">
+          <input type="checkbox" id="signup-cookies" />
+          <span>Godta cookies og lagring i nettleseren.</span>
+        </label>
+        <p id="signup-message" class="warning" role="alert" aria-live="polite"></p>
+        <button type="submit" id="btn-create-account">Opprett konto</button>
+        <button type="button" class="dark" id="btn-signup-cancel">Avbryt</button>
+      </form>
     </div>
 
     <div id="cookies" role="dialog" aria-labelledby="cookies-title" hidden>

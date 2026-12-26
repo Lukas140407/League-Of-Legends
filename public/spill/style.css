@@ -330,6 +330,17 @@ button.discord { background: #5865f2; color: #fff; }
 .online-auth .duo { gap: 8px; }
 .online-auth .duo button { padding: 9px 6px; font-size: 12px; }
 #online-message { min-height: 0; }
+.social-divider { display: flex; align-items: center; gap: 10px; margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.social-divider::before, .social-divider::after { content: ''; flex: 1; height: 1px; background: #ffffff24; }
+.social-logins { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.social-logins button { min-width: 0; padding: 9px 6px; font-size: 13px; }
+#signup-modal { z-index: 49; }
+#signup-form { gap: 10px; }
+#signup-form h2 { margin: 0 0 2px; }
+#signup-form > .note { margin: 0; }
+#signup-form .signup-close { align-self: flex-end; width: 34px; height: 34px; padding: 0; margin-bottom: -34px; z-index: 1; }
+#signup-form .signup-consent { color: var(--text); margin-top: 2px; line-height: 1.4; }
+#signup-form .warning { margin: 0; }
 #header h1 { letter-spacing: -.025em; }
 .chip { border: 1px solid color-mix(in srgb, var(--line), transparent 25%); }
 .event-banner { box-shadow: 0 10px 24px #0003; border: 1px solid #ffffff24; }
