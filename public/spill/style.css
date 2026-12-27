@@ -266,9 +266,112 @@ body.has-subtabs #go-map { bottom: calc(82px + env(safe-area-inset-bottom)); }
 .medal { font-size: 22px; }
 
 /* Profil */
-.cover { display: flex; flex-direction: column; align-items: center; border-radius: 16px; padding: 12px; margin-bottom: 36px; }
-.cover .vip-card { width: 100%; }
-.cover .avatar { margin-bottom: -40px; }
+.profile-cover {
+  position: relative;
+  height: 174px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--line), transparent 10%);
+  border-radius: 22px;
+  background-position: center;
+  background-size: cover;
+  box-shadow: 0 12px 30px #0003;
+}
+.profile-cover::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #0b091638 0%, transparent 42%, #0b09169c 100%);
+  content: '';
+}
+.profile-cover-kicker {
+  position: absolute;
+  z-index: 1;
+  top: 16px;
+  left: 16px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 850;
+  letter-spacing: .12em;
+  text-shadow: 0 2px 6px #0008;
+  text-transform: uppercase;
+}
+.profile-hero { position: relative; z-index: 1; margin-top: -52px; padding: 72px 18px 18px; text-align: center; }
+.profile-avatar {
+  position: absolute;
+  top: -58px;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 4px solid var(--panel);
+  box-shadow: 0 8px 26px #0007;
+}
+.profile-name { margin: 0; font-size: 25px; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.profile-level { display: inline-flex; align-items: center; gap: 7px; margin-top: 6px; padding: 5px 11px; border: 1px solid color-mix(in srgb, var(--blue), transparent 55%); border-radius: 99px; background: color-mix(in srgb, var(--blue), transparent 88%); color: var(--blue); font-size: 12px; font-weight: 800; }
+.profile-level-divider { opacity: .65; }
+.profile-section-title { margin: 20px 0 10px; color: var(--muted); font-size: 12px; font-weight: 850; letter-spacing: .1em; text-align: left; text-transform: uppercase; }
+.profile-hero .badges { justify-content: flex-start; margin: 0; }
+.profile-hero .badge { width: 66px; padding: 7px 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-2); }
+.profile-hero .badge span { font-size: 25px; }
+.profile-hero .badge small { min-height: 24px; color: var(--muted); line-height: 1.15; }
+.profile-no-badges { padding: 8px 0; }
+.profile-visuals { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; padding-top: 2px; border-top: 1px solid var(--line); }
+.profile-visuals .profile-section-title { margin: 14px 0 2px; }
+.visual-action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 9px 14px;
+  border: 1px solid color-mix(in srgb, var(--green), transparent 12%);
+  border-radius: 14px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--green);
+  text-align: left;
+}
+.visual-action:hover:not(:disabled) { background: color-mix(in srgb, var(--green), transparent 92%); box-shadow: none; filter: none; }
+.visual-action-icon { display: grid; place-items: center; width: 26px; font-size: 20px; }
+.visual-action-label { flex: 1; }
+.visual-action-arrow { font-size: 25px; font-weight: 500; line-height: 1; }
+.profile-text-card { padding: 13px; }
+.profile-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.profile-field-heading strong { font-size: 15px; }
+.profile-field-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.profile-field-row { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px; border: 1px solid color-mix(in srgb, var(--line), transparent 8%); border-radius: 14px; background: color-mix(in srgb, var(--panel-2), transparent 8%); }
+.profile-field-value { flex: 1; min-width: 0; padding: 8px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.profile-text-card.is-multiline .profile-field-row { align-items: flex-start; }
+.profile-text-card.is-multiline .profile-field-value { min-height: 108px; }
+.profile-edit-button { min-width: 86px; padding: 8px 14px; }
+.visual-picker-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.avatar-picker-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.avatar-picker-current { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel-2); font-weight: 800; }
+.avatar-picker-current .avatar.large { width: 80px; height: 80px; padding: 4px; }
+.avatar-option, .frame-option, .cover-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 8px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: linear-gradient(145deg, var(--panel), var(--panel-2));
+  box-shadow: none;
+  color: var(--text);
+}
+.visual-option:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--blue); background: linear-gradient(145deg, var(--soft), var(--panel)); box-shadow: 0 8px 18px #0003; filter: none; }
+.visual-option.is-selected { border-color: var(--green); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green), transparent 45%); }
+.avatar-option-emoji { display: grid; place-items: center; min-height: 48px; font-size: 33px; line-height: 1; }
+.visual-option-name { max-width: 100%; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.visual-option-check { position: absolute; top: 7px; right: 7px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--green); color: #fff; font-size: 14px; font-weight: 900; }
+.frame-picker-grid .visual-option { min-height: 132px; }
+.frame-picker-grid .avatar { width: 76px; height: 76px; padding: 4px; }
+.cover-option { padding: 8px; }
+.cover-option-preview { position: relative; display: flex; align-items: flex-end; width: 100%; min-height: 86px; overflow: hidden; border: 1px solid #ffffff24; border-radius: 11px; }
+.cover-option-mark { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 26px; font-weight: 900; text-shadow: 0 2px 7px #000a; }
+.values .stat { padding: 7px 0; border-bottom: 1px solid var(--soft); }
 .badges { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 10px; }
 .badge { width: 78px; text-align: center; }
 .badge span { font-size: 28px; }

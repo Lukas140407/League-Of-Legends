@@ -7,6 +7,20 @@ const PERKS = {
   spekulant: { icon: '📈', name: 'Spekulant', desc: 'Øker kontantbeholderen med 1 %', cost: 20, now: () => `Plass til ${kr(cashCap())}` },
   explorer: { icon: '🧭', name: 'Explorer', desc: 'Utvider listen over kjøpseiendommer med 5', cost: 30, now: () => `Listen har ${listSize()}` },
 };
+const PROFILE_AVATARS = [
+  { emoji: '🙂', name: 'Klassisk' },
+  { emoji: '🏛️', name: 'Baron' },
+  { emoji: '🏦', name: 'Investor' },
+  { emoji: '🏙️', name: 'Byliv' },
+  { emoji: '🏡', name: 'Huseier' },
+  { emoji: '👑', name: 'Magnat' },
+  { emoji: '💼', name: 'Megler' },
+  { emoji: '🌍', name: 'Global' },
+  { emoji: '🧭', name: 'Utforsker' },
+  { emoji: '💎', name: 'Diamant' },
+  { emoji: '🌆', name: 'Nattby' },
+  { emoji: '🚀', name: 'Pioner' },
+];
 
 const videosToday = () => (state.videos.date === today() ? state.videos.count : 0);
 const rewardText = (r) => (r.coins ? `${r.coins} coins` : r.cash ? kr(r.cash) : 'Dobbel leie-booster');
@@ -691,9 +705,24 @@ function badges() {
 }
 
 RENDER.profile = () => {
-  const cover = element('div', 'cover');
+  const name = typeof state.name === 'string' ? state.name : 'Spiller';
+  const bio = typeof state.bio === 'string' ? state.bio : '';
+  const cover = element('div', 'profile-cover');
   cover.style.background = (COVERS.find((c) => c.id === state.cover) ?? COVERS[0]).css;
-  cover.append(vipCard(), avatarNode(state.avatar, state.frame, level(), 'large'));
+  cover.append(element('span', 'profile-cover-kicker', 'Spillerprofil'));
+
+  const hero = element('section', 'box profile-hero');
+  const levelInfo = element('div', 'profile-level');
+  levelInfo.append(
+    element('span', '', `Nivå ${level()}`),
+    element('span', 'profile-level-divider', '·'),
+    element('span', '', VIP_NAMES[state.vip]),
+  );
+  hero.append(
+    avatarNode(state.avatar, state.frame, level(), 'large profile-avatar'),
+    element('h2', 'profile-name', name),
+    levelInfo,
+  );
 
   const id = element('div', 'box row');
   const text = element('div', 'grow');
@@ -706,6 +735,22 @@ RENDER.profile = () => {
     node.append(element('span', '', symbol), element('small', '', label));
     return node;
   }));
+  if (!medals.childElementCount) medals.append(element('span', 'profile-no-badges note', 'Du har ikke merker ennå.'));
+  hero.append(element('h3', 'profile-section-title', 'Merker'), medals);
+
+  const visuals = element('div', 'profile-visuals');
+  visuals.append(element('h3', 'profile-section-title', 'Utseende'));
+  const visualAction = (symbol, label, action) => {
+    const node = button('', action, false, 'visual-action');
+    node.append(element('span', 'visual-action-icon', symbol), element('span', 'visual-action-label', label), element('span', 'visual-action-arrow', '›'));
+    return node;
+  };
+  visuals.append(
+    visualAction('🧑‍🎨', 'Bytt avatar', openAvatarPicker),
+    visualAction('🖼️', 'Bytt ramme', openFramePicker),
+    visualAction('🌄', 'Bytt bakgrunn', openCoverPicker),
+  );
+  hero.append(visuals);
 
   const values = element('div', 'box values');
   values.append(
@@ -717,28 +762,115 @@ RENDER.profile = () => {
     stat('Ble med', new Date(state.joined).toLocaleDateString(intlLocale())),
   );
 
+  const nameCard = profileTextCard('Navn', name, name.length, 20, openEdit);
+  const bioCard = profileTextCard('Om meg', bio || 'Skriv litt om deg selv.', bio.length, 160, openEdit, true);
+
   fill('profile', [
     cover,
-    element('h2', 'center', state.name),
+    hero,
     id,
-    medals,
-    ...(state.bio ? [element('p', 'box bio', state.bio)] : []),
+    nameCard,
+    bioCard,
     values,
-    button('⚙️ Tilpass profil', openEdit, false, 'wide'),
   ]);
 };
+
+function profileTextCard(title, value, length, maxLength, onEdit, multiline = false) {
+  const card = element('section', `box profile-text-card${multiline ? ' is-multiline' : ''}`);
+  const heading = element('div', 'profile-field-heading');
+  heading.append(element('strong', '', title), element('small', 'profile-field-count', `${length}/${maxLength}`));
+  const row = element('div', 'profile-field-row');
+  row.append(element('div', 'profile-field-value', value), button('Rediger', onEdit, false, 'profile-edit-button'));
+  card.append(heading, row);
+  return card;
+}
+
+function chooseProfileVisual(key, value) {
+  state[key] = value;
+  closeSheet();
+  changed();
+}
+
+function openAvatarPicker() {
+  sheet('Velg avatar', (body) => {
+    const current = element('div', 'avatar-picker-current');
+    current.append(avatarNode(state.avatar, state.frame, level(), 'large'), element('span', '', state.name));
+    body.append(
+      current,
+      element('p', 'note center', 'Velg en ferdig avatar, eller last opp ditt eget bilde.'),
+    );
+
+    const grid = element('div', 'visual-picker-grid avatar-picker-grid');
+    grid.append(...PROFILE_AVATARS.map((option, index) => {
+      const value = index === 0 ? '' : `emoji:${option.emoji}`;
+      const selected = (typeof state.avatar === 'string' ? state.avatar : '') === value;
+      const card = button('', () => chooseProfileVisual('avatar', value), false, `visual-option avatar-option${selected ? ' is-selected' : ''}`);
+      card.setAttribute('aria-label', `${translateText('Velg avatar')}: ${translateText(option.name)}`);
+      card.setAttribute('aria-pressed', String(selected));
+      card.append(element('span', 'avatar-option-emoji', option.emoji), element('span', 'visual-option-name', option.name));
+      if (selected) card.append(element('span', 'visual-option-check', '✓'));
+      return card;
+    }));
+    body.append(grid);
+    body.append(button('Last opp bilde', () => {
+      avatarPickMode = 'profile';
+      closeSheet();
+      $('avatar-file').click();
+    }, false, 'outline wide'));
+  });
+}
+
+function openFramePicker() {
+  sheet('Velg ramme', (body) => {
+    body.append(element('p', 'note center', 'Rammen vises rundt avataren din overalt i spillet.'));
+    const grid = element('div', 'visual-picker-grid frame-picker-grid');
+    grid.append(...FRAMES.map((frame) => {
+      const selected = state.frame === frame.id;
+      const card = button('', () => chooseProfileVisual('frame', frame.id), false, `visual-option frame-option${selected ? ' is-selected' : ''}`);
+      card.setAttribute('aria-label', `${translateText('Velg ramme')}: ${translateText(frame.name)}`);
+      card.setAttribute('aria-pressed', String(selected));
+      card.append(avatarNode(state.avatar, frame.id, 0, 'frame-preview'), element('span', 'visual-option-name', frame.name));
+      if (selected) card.append(element('span', 'visual-option-check', '✓'));
+      return card;
+    }));
+    body.append(grid);
+  });
+}
+
+function openCoverPicker() {
+  sheet('Velg bakgrunn', (body) => {
+    body.append(element('p', 'note center', 'Velg bakgrunnen på profilkortet ditt.'));
+    const grid = element('div', 'visual-picker-grid cover-picker-grid');
+    grid.append(...COVERS.map((cover) => {
+      const selected = state.cover === cover.id;
+      const card = button('', () => chooseProfileVisual('cover', cover.id), false, `visual-option cover-option${selected ? ' is-selected' : ''}`);
+      card.setAttribute('aria-label', `${translateText('Velg bakgrunn')}: ${translateText(cover.name)}`);
+      card.setAttribute('aria-pressed', String(selected));
+      const preview = element('span', 'cover-option-preview');
+      preview.style.background = cover.css;
+      preview.append(element('span', 'cover-option-mark', selected ? '✓' : ''));
+      card.append(preview, element('span', 'visual-option-name', cover.name));
+      return card;
+    }));
+    body.append(grid);
+  });
+}
 
 // --- Rediger profil ---
 
 // Endringene lagres først når man trykker Lagre
 let draftAvatar = '';
+let avatarPickMode = 'edit';
 function showDraft() {
-  $('edit-avatar').style.backgroundImage = draftAvatar ? `url(${draftAvatar})` : '';
-  $('edit-avatar').textContent = draftAvatar ? '' : '🙂';
+  const avatar = typeof draftAvatar === 'string' ? draftAvatar : '';
+  const emoji = avatar.startsWith('emoji:') ? avatar.slice(6) : '';
+  $('edit-avatar').style.backgroundImage = avatar && !emoji ? `url(${avatar})` : '';
+  $('edit-avatar').textContent = emoji || (avatar ? '' : '🙂');
 }
 
 function openEdit() {
-  draftAvatar = state.avatar;
+  avatarPickMode = 'edit';
+  draftAvatar = typeof state.avatar === 'string' ? state.avatar : '';
   $('edit-name').value = state.name;
   $('edit-bio').value = state.bio;
   $('edit-frame').replaceChildren(...FRAMES.map((f) => new Option(f.name, f.id, false, f.id === state.frame)));
@@ -750,7 +882,10 @@ function openEdit() {
 
 function setupEdit() {
   $('btn-edit').onclick = openEdit;
-  $('btn-picture').onclick = () => $('avatar-file').click();
+  $('btn-picture').onclick = () => {
+    avatarPickMode = 'edit';
+    $('avatar-file').click();
+  };
   $('avatar-file').onchange = async () => {
     const file = $('avatar-file').files[0];
     if (!file) return;
@@ -761,7 +896,14 @@ function setupEdit() {
     const side = Math.min(image.width, image.height);
     canvas.getContext('2d').drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 160, 160);
     draftAvatar = canvas.toDataURL('image/jpeg', 0.85);
-    showDraft();
+    if (avatarPickMode === 'profile') {
+      avatarPickMode = 'edit';
+      state.avatar = draftAvatar;
+      changed();
+      toast('Profilbildet er oppdatert.');
+    } else {
+      showDraft();
+    }
   };
   $('edit-form').onsubmit = (event) => {
     event.preventDefault();

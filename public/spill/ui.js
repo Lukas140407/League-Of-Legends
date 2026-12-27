@@ -210,8 +210,9 @@ function setupPager() {
 function avatarNode(picture, frame, lvl, className = '') {
   const outer = element('div', `avatar ${className}`);
   outer.style.background = (FRAMES.find((f) => f.id === frame) ?? FRAMES[0]).ring;
-  const inner = element('div', 'avatar-picture', picture ? '' : '🙂');
-  if (picture) inner.style.backgroundImage = `url(${picture})`;
+  const emoji = typeof picture === 'string' && picture.startsWith('emoji:') ? picture.slice(6) : '';
+  const inner = element('div', 'avatar-picture', emoji || (picture ? '' : '🙂'));
+  if (picture && !emoji) inner.style.backgroundImage = `url(${picture})`;
   outer.append(inner);
   if (lvl) outer.append(element('span', 'level-badge', lvl));
   return outer;
