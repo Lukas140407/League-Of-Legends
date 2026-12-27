@@ -223,6 +223,10 @@ const PERIOD_COLORS = { tutorial: '#db2777', day: '#2563eb', week: '#0891b2', go
 
 const ICONS = {
   dashboard: '<path d="M3 17l6-6 4 4 8-9M15 6h6v6"/>',
+  portfolio: '<path d="M3 8h18v13H3zM3 8l2-4h6l2 4M8 13h8"/>',
+  empire: '<path d="M3 21h18M5 21V9h14v12M8 9V4h8v5M9 13h2m2 0h2m-6 4h2m2 0h2"/>',
+  skills: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9L12 3z"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   map: '<path d="M12 21s7-6.2 7-11a7 7 0 10-14 0c0 4.800 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
   market: '<path d="M4 20h10M5 12l7 7M9 4l7 7M7 10l5-5M13 12l8 8"/>',
   land: '<path d="M5 21V4h13l-3 4 3 4H5"/>',

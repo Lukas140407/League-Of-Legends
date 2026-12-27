@@ -3,7 +3,7 @@
 // Navigasjon, sidemeny, faner og byggeklosser for skjermbildene.
 
 const PAGES = {
-  dashboard: { title: 'Dashboard', start: 'empire', tabs: [['portfolio', 'Portefølje'], ['empire', 'Imperiet'], ['skills', 'Skills']] },
+  dashboard: { title: 'Dashboard', wallet: true, start: 'empire', tabs: [['portfolio', 'Portefølje'], ['empire', 'Imperiet'], ['skills', 'Skills']] },
   map: { title: 'Buy Properties', wallet: true, tabs: [['map', 'Kart'], ['list', 'Liste'], ['agents', 'Megler']] },
   market: { title: 'Marketplace', wallet: true, tabs: [['auctions', 'Auksjoner'], ['listings', 'Mine oppføringer'], ['bids', 'Mine bud']] },
   shop: { title: 'Shop', wallet: true, tabs: [['bank', 'Bank'], ['offers', 'Arrangement-tilbud']] },
@@ -16,6 +16,13 @@ const PAGES = {
   profile: { title: 'Spillerprofil', back: true },
 };
 const PANES = ['portfolio', 'empire', 'skills'];
+const TAB_ICONS = {
+  portfolio: 'portfolio', empire: 'empire', skills: 'skills',
+  map: 'map', list: 'list', agents: 'friends',
+  auctions: 'market', listings: 'shop', bids: 'leaderboard',
+  bank: 'shop', offers: 'leaderboard',
+  property: 'dashboard', land: 'land', tasks: 'tasks', event: 'leaderboard',
+};
 
 const view = { page: 'dashboard', tab: 'empire', previous: 'dashboard' };
 const RENDER = {};
@@ -109,10 +116,14 @@ function closeSheet() {
 function renderTabs() {
   const tabs = PAGES[view.page].tabs ?? [];
   $('subtabs').hidden = !tabs.length;
+  document.body.classList.toggle('has-subtabs', Boolean(tabs.length));
   fill(
     'subtabs',
     tabs.map(([id, label]) => {
-      const node = button(label, () => (view.page === 'dashboard' ? showPane(PANES.indexOf(id)) : showPage(view.page, id)));
+      const node = button('', () => (view.page === 'dashboard' ? showPane(PANES.indexOf(id)) : showPage(view.page, id)), false, 'tab-button');
+      const tabIcon = element('span', 'tab-icon');
+      tabIcon.innerHTML = icon(TAB_ICONS[id] ?? 'dashboard');
+      node.append(tabIcon, element('span', 'tab-label', label));
       node.classList.toggle('active', id === view.tab);
       node.dataset.tab = id;
       return node;
