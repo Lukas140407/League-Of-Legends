@@ -8,6 +8,7 @@ const NETWORK = {
   user: null,
   inviteCode: null,
   saveTimer: 0,
+  savePromise: null,
   presenceTimer: 0,
   wallet: null,
   walletReady: false,
@@ -268,26 +269,61 @@ async function signOutOnline() {
   NETWORK.user = null;
 }
 
+function onlineSaveSnapshot() {
+  const saveData = { ...state, loggedIn: false, cookies: false };
+  if (NETWORK.walletReady) {
+    for (const key of ['coins', 'perks', 'items', 'tickets', 'vip', 'managerUntil', 'halfBoostUntil', 'boostUntil', 'reachUntil']) {
+      delete saveData[key];
+    }
+  }
+  const signatureData = { ...saveData };
+  delete signatureData.savedAt;
+  return { saveData, signature: JSON.stringify(signatureData) };
+}
+
+async function persistOnlineSave() {
+  if (!NETWORK.client || !NETWORK.user) return false;
+  if (NETWORK.savePromise) {
+    try { await NETWORK.savePromise; } catch { /* retry below with a fresh snapshot */ }
+  }
+
+  const { saveData, signature } = onlineSaveSnapshot();
+  if (signature === NETWORK.lastSaveSignature) return true;
+  const client = NETWORK.client;
+  const userId = NETWORK.user.id;
+  const request = (async () => {
+    try {
+      return await client.from('game_saves').upsert(
+        { user_id: userId, save_data: saveData },
+        { onConflict: 'user_id' },
+      );
+    } catch (error) {
+      return { error };
+    }
+  })();
+  NETWORK.savePromise = request;
+  const { error } = await request;
+  if (NETWORK.savePromise === request) NETWORK.savePromise = null;
+  if (error) {
+    networkMessage('Skylagring feilet. Kontroller tilkoblingen.');
+    return false;
+  }
+  NETWORK.lastSaveSignature = signature;
+  return true;
+}
+
+async function flushOnlineSave() {
+  if (!NETWORK.client || !NETWORK.user) return false;
+  clearTimeout(NETWORK.saveTimer);
+  NETWORK.saveTimer = 0;
+  return persistOnlineSave();
+}
+
 function queueOnlineSave() {
   if (!NETWORK.client || !NETWORK.user || NETWORK.saveTimer) return;
-  NETWORK.saveTimer = setTimeout(async () => {
+  NETWORK.saveTimer = setTimeout(() => {
     NETWORK.saveTimer = 0;
-    const saveData = { ...state, loggedIn: false, cookies: false };
-    if (NETWORK.walletReady) {
-      for (const key of ['coins', 'perks', 'items', 'tickets', 'vip', 'managerUntil', 'halfBoostUntil', 'boostUntil', 'reachUntil']) {
-        delete saveData[key];
-      }
-    }
-    const signatureData = { ...saveData };
-    delete signatureData.savedAt;
-    const signature = JSON.stringify(signatureData);
-    if (signature === NETWORK.lastSaveSignature) return;
-    NETWORK.lastSaveSignature = signature;
-    const { error } = await NETWORK.client.from('game_saves').upsert(
-      { user_id: NETWORK.user.id, save_data: saveData },
-      { onConflict: 'user_id' },
-    );
-    if (error) networkMessage('Skylagring feilet. Kontroller tilkoblingen.');
+    void persistOnlineSave();
   }, 10_000);
 }
 
@@ -376,6 +412,34 @@ async function spendOnlineCoins(sku, quantity = 1) {
   applyWallet(wallet);
   save();
   return { ok: true, wallet };
+}
+
+async function purchaseOnlineCashTopUp(fillPercent) {
+  if (!onlineAccountActive() || !NETWORK.walletReady) return { ok: false };
+  if (!await flushOnlineSave()) return { ok: false };
+
+  try {
+    const { data, error } = await NETWORK.client.rpc('purchase_cash_topup', {
+      fill_percent: fillPercent,
+    });
+    const result = Array.isArray(data) ? data[0] : data;
+    if (error || !result) {
+      toast(error?.message || 'Cash-kjøpet kunne ikke bekreftes av serveren.');
+      return { ok: false };
+    }
+
+    state.money = Number(result.cash);
+    applyWallet(result);
+    save();
+    return {
+      ok: true,
+      amount: Number(result.amount),
+      cost: Number(result.coin_cost),
+    };
+  } catch {
+    toast('Cash-kjøpet kunne ikke bekreftes av serveren.');
+    return { ok: false };
+  }
 }
 
 async function consumeOnlineEntitlement(sku) {

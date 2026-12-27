@@ -35,6 +35,128 @@ async function spend(cost, sku, quantity = 1) {
   return true;
 }
 
+function cashTopUpTier(playerLevel) {
+  const tier = Math.floor((Math.max(1, playerLevel) - 1) / 5);
+  if (tier === 0) return { min: 5, max: 40 };
+  if (tier === 1) return { min: 40, max: 150 };
+  if (tier === 2) return { min: 150, max: 300 };
+  const min = Math.min(1_000_000_000, 300 * (2 ** (tier - 3)));
+  return { min, max: Math.min(2_000_000_000, min * 2) };
+}
+
+function cashTopUpQuote(fillPercent, room = Math.max(0, cashCap() - state.money), playerLevel = level()) {
+  const percent = Math.max(0, Math.min(100, Math.floor(fillPercent)));
+  if (!percent || room < 1) return { percent, amount: 0, cost: 0 };
+  const amount = percent === 100 ? Math.floor(room) : Math.floor(room * percent / 100);
+  const { min, max } = cashTopUpTier(playerLevel);
+  const cost = Math.ceil(min + (max - min) * ((percent - 1) / 99));
+  return { percent, amount, cost };
+}
+
+function openCashTopUp() {
+  accrue();
+  const room = Math.max(0, Math.floor(cashCap() - state.money));
+  sheet('Fyll på cash', (body) => {
+    if (!room) {
+      body.append(
+        element('p', 'note center', 'Kontantbeholderen er full. Oppgrader Spekulant for større grense.'),
+        element('div', 'cash-topup-cap', `Maks ${kr(cashCap())}`),
+      );
+      return;
+    }
+
+    const slider = element('input', 'cash-topup-slider');
+    slider.type = 'range';
+    slider.min = '1';
+    slider.max = '100';
+    slider.step = '1';
+    slider.value = '25';
+    slider.setAttribute('aria-label', 'Hvor mye cash vil du fylle på?');
+
+    const summary = element('div', 'cash-topup-summary');
+    const addBox = element('div', 'cash-topup-stat');
+    const balanceBox = element('div', 'cash-topup-stat');
+    addBox.append(element('small', '', 'Du fyller på'), element('strong', 'cash-topup-amount', ''));
+    balanceBox.append(element('small', '', 'Ny saldo'), element('strong', 'cash-topup-balance', ''));
+    summary.append(addBox, balanceBox);
+
+    const sliderHead = element('div', 'cash-topup-slider-head');
+    sliderHead.append(element('strong', '', 'Beløp'), element('span', 'cash-topup-percent', ''));
+
+    const sliderLabels = element('div', 'cash-topup-slider-labels');
+    sliderLabels.append(element('span', '', 'Lite'), element('span', '', 'Maks'));
+
+    const costNote = element('p', 'note cash-topup-note', `Nivå ${level()} · prisen øker med valgt beløp.`);
+    const buy = button('', async () => {}, false, 'cash-topup-buy wide');
+    buy.append(element('span', '', 'Kjøp cash'), element('strong', 'cash-topup-cost', ''));
+
+    const updateQuote = () => {
+      const quote = cashTopUpQuote(Number(slider.value), room, level());
+      const tier = cashTopUpTier(level());
+      addBox.querySelector('.cash-topup-amount').textContent = kr(quote.amount);
+      balanceBox.querySelector('.cash-topup-balance').textContent = kr(state.money + quote.amount);
+      sliderHead.querySelector('.cash-topup-percent').textContent = `${quote.percent} %`;
+      buy.querySelector('.cash-topup-cost').textContent = `${quote.cost} coins`;
+      const walletUnavailable = onlineAccountActive() && !NETWORK.walletReady;
+      buy.disabled = quote.amount < 1 || state.coins < quote.cost || walletUnavailable;
+      costNote.textContent = translateText(walletUnavailable
+        ? 'Serverens coin-konto er ikke klar ennå.'
+        : state.coins < quote.cost
+          ? `Du mangler ${quote.cost - state.coins} coins for dette beløpet.`
+          : `Nivå ${level()} · pris ${tier.min}–${tier.max} coins · maksgrense ${kr(cashCap())}.`);
+      return quote;
+    };
+
+    const maxButton = button('Maks', () => {
+      slider.value = slider.max;
+      updateQuote();
+    }, false, 'outline cash-topup-max');
+    slider.oninput = updateQuote;
+    buy.onclick = async () => {
+      const quote = updateQuote();
+      if (!quote.amount) return;
+      if (onlineAccountActive() && !NETWORK.walletReady) {
+        return toast('Serverens coin-konto er ikke klar ennå.');
+      }
+      if (state.coins < quote.cost) return toast(`Du trenger ${quote.cost} coins for å fylle på dette beløpet.`);
+
+      buy.disabled = true;
+      if (onlineAccountActive() && NETWORK.walletReady) {
+        const result = await purchaseOnlineCashTopUp(quote.percent);
+        if (!result.ok) {
+          updateQuote();
+          return;
+        }
+        closeSheet();
+        changed();
+        toast(`${kr(result.amount)} cash lagt til for ${result.cost} coins.`);
+        return;
+      }
+
+      if (!await spend(quote.cost, 'cash_topup')) {
+        updateQuote();
+        return toast(`Du trenger ${quote.cost} coins for å fylle på dette beløpet.`);
+      }
+      state.money = Math.min(cashCap(), state.money + quote.amount);
+      closeSheet();
+      changed();
+      toast(`${kr(quote.amount)} cash lagt til for ${quote.cost} coins.`);
+    };
+
+    body.append(
+      element('p', 'note center', `Du har ${kr(state.money)} av ${kr(cashCap())} cash.`),
+      summary,
+      sliderHead,
+      slider,
+      sliderLabels,
+      maxButton,
+      costNote,
+      buy,
+    );
+    updateQuote();
+  });
+}
+
 // --- Video og belønninger ---
 
 let videoTimer = 0;

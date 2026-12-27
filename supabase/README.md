@@ -8,7 +8,11 @@ the online-player list, and the server-owned coin wallet.
 1. In Supabase, open **SQL Editor → New query**.
 2. Paste and run the complete `supabase/schema.sql` file. It is safe to rerun:
    it keeps existing account saves and imports each player's old coin balance
-   into the new server wallet once.
+   into the new server wallet once. Re-run it when a new database function is
+   added; the cash top-up popup requires `purchase_cash_topup`.
+   Cash top-ups are priced by the saved empire level and slider fill:
+   levels 1–5 use 5–40 coins, 6–10 use 40–150, 11–15 use 150–300, and 16–20
+   use 300–600; the ceiling doubles every five levels after that.
 3. Check that the `player_wallets`, `coin_ledger`, `coin_packs`,
    `coin_payment_orders`, and `rewarded_ad_sessions` tables exist.
 
@@ -76,9 +80,14 @@ Those provider secrets belong only in Supabase.
 ## Important boundary
 
 The wallet, coin-pack payment credits, coin spending, daily coin rewards,
-verified referrals, and rewarded-ad credits are server-owned and ledgered.
+cash-top-up coin debits, verified referrals, and rewarded-ad credits are
+server-owned and ledgered. Cash top-up writes the balance and debits coins in
+one RPC transaction.
 Online task coin rewards are temporarily unavailable because task completion is
 still calculated in the browser. Property/cash purchases, auctions, NPC
-behavior, rent calculation, and ownership also remain client-side. The game is
-therefore not yet a fully shared or cheat-proof economy; don't sell paid coin
-packs until those property and cash transactions have also moved server-side.
+behavior, rent calculation, and ownership also remain client-side. Although
+the cash top-up RPC charges coins and updates the saved balance atomically, the
+game save used to calculate level and capacity is still client-editable. The
+game is therefore not yet a fully shared or cheat-proof economy; don't sell
+paid coin packs until the remaining property and cash transactions also move
+server-side.

@@ -105,14 +105,14 @@ function setupShell() {
   $('sheet-close').onclick = closeSheet;
   $('sheet').onclick = (event) => event.target === $('sheet') && closeSheet();
 
-  $('w-cash-plus').onclick = () => showPage('shop', 'bank');
+  $('w-cash-plus').onclick = openCashTopUp;
   $('w-bag').onclick = openBag;
   $('w-coins-plus').onclick = showCoinPacks;
 
   $('btn-bag').onclick = openBag;
   $('btn-tasks').onclick = () => showPage('tasks');
   $('btn-buy-coins').onclick = showCoinPacks;
-  $('btn-top-up').onclick = () => showPage('shop', 'bank');
+  $('btn-top-up').onclick = openCashTopUp;
   $('d-collect').onclick = () => {
     accrue();
     if (!collect()) toast('Kontantbeholderen er full. Bruk penger eller oppgrader Spekulant.');

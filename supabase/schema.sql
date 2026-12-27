@@ -419,6 +419,115 @@ $$;
 revoke all on function public.spend_coin_action(text, integer) from public;
 grant execute on function public.spend_coin_action(text, integer) to authenticated;
 
+create or replace function public.purchase_cash_topup(fill_percent integer)
+returns table (coins bigint, cash bigint, amount bigint, coin_cost bigint, entitlements jsonb)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  player uuid := auth.uid();
+  wallet_row public.player_wallets%rowtype;
+  save_json jsonb;
+  entry record;
+  invested numeric;
+  property_level integer;
+  property_total numeric := 0;
+  land_total numeric := 0;
+  empire_level integer;
+  tier integer;
+  min_cost numeric;
+  max_cost numeric;
+  cash_now numeric;
+  cash_cap numeric;
+  room numeric;
+  cash_amount bigint;
+  next_cash bigint;
+  cost bigint;
+  spekulant_level integer;
+begin
+  if player is null then raise exception 'Authentication required'; end if;
+  if fill_percent is null or fill_percent < 1 or fill_percent > 100 then raise exception 'Invalid cash top-up amount'; end if;
+
+  select * into wallet_row
+  from public.player_wallets
+  where user_id = player
+  for update;
+  if not found then raise exception 'Wallet missing'; end if;
+
+  select save_data into save_json
+  from public.game_saves
+  where user_id = player
+  for update;
+  if not found then raise exception 'Game save missing'; end if;
+
+  -- The wallet owns upgrades; calculate the same estate level/cash cap as the client.
+  spekulant_level := greatest(0, least(20, coalesce((wallet_row.entitlements -> 'perks' ->> 'spekulant')::integer, 0)));
+  cash_cap := round(50000000 * (1 + 0.01 * spekulant_level));
+  cash_now := greatest(0, floor(coalesce((save_json ->> 'money')::numeric, 0)));
+
+  for entry in
+    select value from jsonb_each(coalesce(save_json -> 'owned', '{}'::jsonb))
+  loop
+    invested := coalesce((entry.value ->> 'price')::numeric, 0)
+      * coalesce((entry.value ->> 'share')::numeric, 0);
+    property_level := least(5, greatest(1, coalesce((entry.value ->> 'level')::integer, 1)));
+    property_total := property_total + round(
+      invested * (1 + (0.7 * property_level * (property_level - 1)) / 2)
+    );
+  end loop;
+
+  for entry in
+    select value from jsonb_each(coalesce(save_json -> 'land', '{}'::jsonb))
+  loop
+    land_total := land_total + coalesce((entry.value ->> 'paid')::numeric, 0);
+  end loop;
+
+  empire_level := greatest(1, least(2000000000, floor((property_total + land_total) / 5000000) + 1)::integer);
+  tier := least(25, floor((empire_level - 1)::numeric / 5)::integer);
+  if tier = 0 then
+    min_cost := 5;
+    max_cost := 40;
+  elsif tier = 1 then
+    min_cost := 40;
+    max_cost := 150;
+  else
+    min_cost := least(1000000000::numeric, 150 * power(2::numeric, tier - 2));
+    max_cost := least(2000000000::numeric, min_cost * 2);
+  end if;
+
+  room := greatest(0, cash_cap - cash_now);
+  if room < 1 then raise exception 'Cash container is full'; end if;
+  cash_amount := case
+    when fill_percent = 100 then floor(room)::bigint
+    else floor(room * fill_percent / 100)::bigint
+  end;
+  if cash_amount < 1 then raise exception 'Cash top-up is too small'; end if;
+
+  cost := ceil(min_cost + (max_cost - min_cost) * (fill_percent - 1) / 99)::bigint;
+  if wallet_row.coins < cost then raise exception 'Not enough coins'; end if;
+
+  next_cash := (cash_now + cash_amount)::bigint;
+  wallet_row.coins := wallet_row.coins - cost;
+  wallet_row.updated_at := now();
+  update public.player_wallets
+  set coins = wallet_row.coins, updated_at = now()
+  where user_id = player;
+
+  update public.game_saves
+  set save_data = jsonb_set(save_json, '{money}', to_jsonb(next_cash), true),
+      updated_at = now()
+  where user_id = player;
+
+  insert into public.coin_ledger (user_id, delta, balance_after, reason, reference)
+  values (player, -cost, wallet_row.coins, 'cash top-up', 'cash-topup:' || gen_random_uuid()::text);
+
+  return query select wallet_row.coins, next_cash, cash_amount, cost, wallet_row.entitlements;
+end;
+$$;
+revoke all on function public.purchase_cash_topup(integer) from public;
+grant execute on function public.purchase_cash_topup(integer) to authenticated;
+
 create or replace function public.consume_coin_entitlement(item_sku text)
 returns table (coins bigint, entitlements jsonb)
 language plpgsql
