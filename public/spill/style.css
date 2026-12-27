@@ -651,3 +651,8 @@ button.discord { background: #5865f2; color: #fff; }
   .daily-reward-hero { gap: 10px; padding: 12px; }
   .daily-reward-gift { width: 52px; height: 52px; font-size: 29px; }
 }
+
+#list-filter { display: flex; align-items: center; gap: 8px; }
+#list-filter select { flex: 1; min-width: 0; }
+#list-filter button { flex: none; font-size: 13px; }
+#list-items .grow small { overflow-wrap: anywhere; }

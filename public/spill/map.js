@@ -23,6 +23,10 @@ let lastScan = 0;
 let pickingAgent = null;
 let meMarker = null;
 let listFilter = 'alle';
+let affordableOnly = false;
+let lastOffers = '';
+let gpsWatch = null;
+let regionOrigin = null;
 let listSignature = '';
 let nearbyAnchorKey = '';
 const markers = new Map();
@@ -126,10 +130,10 @@ function buyableIds() {
   return new Set(list.map((p) => p.id));
 }
 
-function tradeBlock(p) {
+function tradeBlock(p, available = null) {
   if (!inRange(p)) return `Utenfor sirkelen: gå nærmere enn ${reach()} m, eller send en megler`;
   if (state.owned[p.id]) return '';
-  if (!buyableIds().has(p.id)) return 'Ikke på kjøpslisten: gå nærmere eller oppgrader Explorer';
+  if (!(available ?? buyableIds()).has(p.id)) return 'Ikke på kjøpslisten: gå nærmere eller oppgrader Explorer';
   if (ownedList().length >= slots()) return 'Ingen ledige plasser: oppgrader Magnet';
   if (pendingList().length >= PAPERWORK_LIMIT) return 'For mye papirarbeid venter';
   if ((state.soldAt[p.id] ?? 0) > Date.now() - HOUR) return 'Du solgte denne nylig. Vent en time';
@@ -188,12 +192,17 @@ function makeOffer(id, factor) {
   }
 }
 
+function shareSteps(p) {
+  const free = freeShare(p);
+  return free > 0 ? [...SHARE_STEPS.filter((s) => s < free), free] : [];
+}
+
 function openBuy(id) {
   const first = findProperty(id);
   if (!first) return;
   sheet(first.name, (body) => {
     const p = findProperty(id);
-    if (!p) return;
+    if (!p) return closeSheet();
     const mine = myShare(p);
     const others = othersOf(p);
     const free = freeShare(p);
@@ -202,12 +211,20 @@ function openBuy(id) {
     stats.append(stat('Dine aksjer', percent(mine)), stat('Eies av 🤖', percent(others)), stat('Ledig', percent(free)));
     body.append(element('p', 'note', `${p.icon} ${p.label} · Verdi ${kr(p.price)}`), stats, bar(mine, 'own'));
     if (block) body.append(element('p', 'warning', block));
-    const steps = [...new Set([...SHARE_STEPS.filter((s) => s < free), free])].filter((s) => s > 0);
-    for (const share of steps) {
+    if (free) {
+      body.append(element('p', 'note', mine ? 'Ekstra grunnleie per time' : 'Grunnleie per time etter ett minutt med papirarbeid'));
+    }
+    for (const share of shareSteps(p)) {
+      const hourly = rentPerSecond({ ...p, share }, p.level ?? 1) * 3600;
       const cost = shareCost(p, share);
       body.append(
-        button(`Kjøp ${percent(share)} · ${kr(cost)}`, () => {
-          if (!tradeBlock(p) && acquire(findProperty(id), share, cost)) toast(`Du kjøpte ${percent(share)} av ${p.name}`);
+        button(`Kjøp ${percent(share)} · ${kr(cost)} · +${kr(hourly)}/${currentLocale() === 'en' ? 'h' : 't'}`, () => {
+          const current = findProperty(id);
+          if (!current || tradeBlock(current) || share > freeShare(current) || shareCost(current, share) !== cost) {
+            refreshSheet();
+            return toast('Tilbudet er endret. Sjekk pris og avstand.');
+          }
+          if (acquire(current, share, cost)) toast(`Du kjøpte ${percent(share)} av ${p.name}`);
         }, Boolean(block) || state.money < cost),
       );
     }
@@ -422,7 +439,7 @@ function addRangeLayers() {
   syncWaveAnimation();
 }
 
-function scan() {
+function scan(refreshPlaces = false) {
   if (map.getZoom() >= 15) {
     const center = map.getCenter().toArray();
     const close = anchors()
@@ -432,10 +449,9 @@ function scan() {
       anchor = close;
       const regionSignature = `${state.myRegion?.code ?? ''}:${Object.keys(state.regionCache ?? {}).length}`;
       const key = `${close.kind}:${Math.round(close.coords[0] / CELL)}:${Math.round(close.coords[1] / CELL)}:${regionSignature}`;
-      if (key !== nearbyAnchorKey) {
+      if (refreshPlaces === true || key !== nearbyAnchorKey) {
         nearby = findPlaces(close.coords);
         nearbyAnchorKey = key;
-        listSignature = '';
       }
     }
   }
@@ -443,15 +459,14 @@ function scan() {
   drawRange();
   updateCard();
   // Listen tegnes bare på nytt når utvalget faktisk er endret, så trykk ikke forsvinner
-  const signature = nearby.map((p) => p.id).join();
-  if (view.page === 'map' && view.tab === 'list' && signature !== listSignature) renderList();
+  if (view.page === 'map' && view.tab === 'list' && currentListSignature() !== listSignature) renderList();
 }
 
 // --- Posisjon ---
 
 function setPosition(coords) {
   const first = !position;
-  const moved = first || distance(position, coords) > 500;
+  const moved = !regionOrigin || distance(regionOrigin, coords) > 500;
   position = coords;
   syncWaveAnimation();
   if (!meMarker) {
@@ -473,13 +488,14 @@ function setPosition(coords) {
   if (moved) {
     // Use the built-in city list immediately, then replace it with reverse geocoding if available.
     const fallbackRegion = cityRegion(coords);
-    if (fallbackRegion) {
-      state.myRegion = fallbackRegion;
-      if (view.page === 'land') renderPage();
-    }
+    regionOrigin = coords;
+    state.myRegion = fallbackRegion;
+    nearbyAnchorKey = '';
+    if (view.page === 'land') renderPage();
     lookupRegion(coords).then((region) => {
-      if (!region) return;
+      if (!region || regionOrigin !== coords) return;
       state.myRegion = region;
+      nearbyAnchorKey = '';
       if (view.page === 'land') renderPage();
       if (view.page === 'map') scan();
     });
@@ -490,33 +506,50 @@ function setPosition(coords) {
   }
 }
 
+function stopGps() {
+  if (gpsWatch !== null) navigator.geolocation.clearWatch(gpsWatch);
+  gpsWatch = null;
+}
+
 function startGps() {
+  stopGps();
+  testMode = false;
   if (!navigator.geolocation) return void toast('Denne nettleseren støtter ikke GPS.');
-  $('start').hidden = true;
-  $('status').textContent = 'Venter på posisjon …';
+  $('btn-gps').disabled = true;
+  $('status').textContent = translateText('Venter på posisjon …');
   addStat('map');
-  navigator.geolocation.watchPosition(
+  const watch = navigator.geolocation.watchPosition(
     ({ coords }) => {
-      $('status').textContent = `GPS aktiv (±${Math.round(coords.accuracy)} m)`;
+      if (gpsWatch !== watch) return;
+      $('btn-gps').disabled = false;
+      $('start').hidden = true;
+      $('status').textContent = translateText(`GPS aktiv (±${Math.round(coords.accuracy)} m)`);
       // Unøyaktige målinger ville latt figuren hoppe langt av gårde
       if (position && coords.accuracy > 100) return;
       setPosition([coords.longitude, coords.latitude]);
     },
     (error) => {
-      $('status').textContent =
-        error.code === error.PERMISSION_DENIED
-          ? 'Du må tillate posisjon i nettleseren, og siden må åpnes med https.'
-          : 'Finner ikke posisjonen din ennå …';
-      if (error.code === error.PERMISSION_DENIED) $('start').hidden = false;
+      if (gpsWatch !== watch) return;
+      $('status').textContent = translateText(error.code === 1
+        ? 'Tillat posisjon i nettleseren og bruk HTTPS, eller velg testmodus.'
+        : 'Fant ikke posisjonen. Prøv igjen eller velg testmodus.');
+      if (!position || error.code === 1) {
+        stopGps();
+        $('btn-gps').disabled = false;
+        $('start').hidden = false;
+      }
     },
     { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 },
   );
+  gpsWatch = watch;
 }
 
 function startTest() {
+  stopGps();
+  $('btn-gps').disabled = false;
   testMode = true;
   $('start').hidden = true;
-  $('status').textContent = 'Testmodus: trykk på kartet eller bruk piltastene for å gå.';
+  $('status').textContent = translateText('Testmodus: trykk på kartet eller bruk piltastene for å gå.');
   addStat('map');
   setPosition(position ?? DEFAULT_CENTER);
 }
@@ -572,8 +605,20 @@ function updateCollect() {
   $('collect').disabled = state.pot < 1;
 }
 
+function currentListSignature() {
+  if (!anchor) return '';
+  return nearby.map((p) => `${p.id}:${p.price}:${Math.floor(distance(anchor.coords, p.coords))}:${inRange(p)}`).join('|');
+}
+
+function affordablePlaces() {
+  const available = buyableIds();
+  return nearby
+    .map((p) => state.owned[p.id] ?? p)
+    .filter((p) => !tradeBlock(p, available) && shareSteps(p).some((share) => shareCost(p, share) <= state.money));
+}
+
 function renderList() {
-  listSignature = nearby.map((p) => p.id).join();
+  listSignature = currentListSignature();
   const types = [['alle', 'Alle typer'], ...ALL_TYPES.map((t) => [t.key, t.label])];
   const filter = element('select', 'field');
   filter.append(...types.map(([value, label]) => new Option(translateText(label), value, false, value === listFilter)));
@@ -581,7 +626,13 @@ function renderList() {
     listFilter = filter.value;
     renderList();
   };
-  fill('list-filter', [filter]);
+  filter.setAttribute('aria-label', translateText('Eiendomstype'));
+  const toggle = button('Kan kjøpes nå', () => {
+    affordableOnly = !affordableOnly;
+    renderList();
+  }, false, affordableOnly ? '' : 'dark');
+  toggle.setAttribute('aria-pressed', String(affordableOnly));
+  fill('list-filter', [filter, toggle]);
   if (!anchor) {
     fill('list-items', [
       element('p', 'note', 'Åpne kartet og del posisjonen din for å se steder i nærheten.'),
@@ -589,17 +640,21 @@ function renderList() {
     ]);
     return;
   }
+  const places = affordableOnly ? affordablePlaces() : nearby;
+  lastOffers = places.map((p) => p.id).join('|');
   fill(
     'list-items',
-    nearby
+    places
+      .map((p) => state.owned[p.id] ?? p)
       .filter((p) => listFilter === 'alle' || p.type === listFilter)
+      .sort((a, b) => distance(anchor.coords, a.coords) - distance(anchor.coords, b.coords))
       .map((p) => {
         const owned = state.owned[p.id];
         const detail = `${translateText(p.label)} · ${num(distance(anchor.coords, p.coords))} m · ${kr(p.price)} · ${percent(othersOf(p))} 🤖${owned ? ` · ${translateText('du')} ${percent(owned.share)}` : ''}`;
         const label = owned ? 'Kjøp mer' : othersOf(p) >= 1 ? 'Gi tilbud' : 'Kjøp';
         return row(p.icon, p.name, detail, [label, () => openBuy(p.id), owned?.share >= 1], ['📍', () => showOnMap(p), false, 'dark']);
       }),
-    'Ingen steder av denne typen i nærheten.',
+    affordableOnly ? 'Ingen ledige aksjer innenfor rekkevidde og budsjett.' : 'Ingen steder av denne typen i nærheten.',
   );
 }
 
@@ -711,6 +766,7 @@ RENDER.map = (tab) => {
 };
 LIVE.map = (tab) => {
   updateEstate();
+  if (tab === 'list' && affordableOnly && anchor && affordablePlaces().map((p) => p.id).join('|') !== lastOffers) renderList();
   if (tab === 'map') {
     updateCard();
     updateCollect();
@@ -770,7 +826,13 @@ function setupMap() {
   });
   map.on('moveend', scan);
   map.on('move', scheduleDeclutter);
-  map.once('idle', scan);
+  // Kartflisene med butikker kan komme etter at kameraet har stoppet.
+  let tileTimer = 0;
+  map.on('sourcedata', (event) => {
+    if (event.sourceId !== 'openmaptiles' || !event.tile) return;
+    clearTimeout(tileTimer);
+    tileTimer = setTimeout(() => scan(true), 250);
+  });
   document.addEventListener('visibilitychange', syncWaveAnimation);
 
   document.addEventListener(

@@ -164,18 +164,25 @@ function migrateLegacySave(data) {
   return data;
 }
 
+function restorePlayer(data) {
+  const fresh = freshState();
+  if (!data || !Object.keys(data).length) return fresh;
+  if (!Number.isFinite(data.money) || !data.owned) throw new Error('Ugyldig spillagring');
+  migrateLegacySave(data);
+  const merged = { ...fresh, ...data };
+  for (const key of ['perks', 'items', 'tickets', 'videos', 'settings']) merged[key] = { ...fresh[key], ...data[key] };
+  merged.locale = LANGUAGES.some((language) => language.ready && language.code === data.locale) ? data.locale : 'no';
+  const renamed = { own5: 'fem', level3: 'niva3', perk: 'skill' };
+  merged.claimed = (merged.claimed ?? []).map((id) => renamed[id] ?? id);
+  return merged;
+}
+
 function load() {
   const fresh = freshState();
   try {
     const raw = JSON.parse(localStorage.getItem(SAVE_KEY));
     if (raw && Number.isFinite(raw.money) && raw.owned) {
-      const data = migrateLegacySave(raw);
-      const merged = { ...fresh, ...data };
-      for (const key of ['perks', 'items', 'tickets', 'videos', 'settings']) merged[key] = { ...fresh[key], ...data[key] };
-      merged.locale = LANGUAGES.some((language) => language.ready && language.code === data.locale) ? data.locale : 'no';
-      const renamed = { own5: 'fem', level3: 'niva3', perk: 'skill' };
-      merged.claimed = (merged.claimed ?? []).map((id) => renamed[id] ?? id);
-      return merged;
+      return restorePlayer(raw);
     }
   } catch {
     /* ødelagt lagring gir nytt spill */

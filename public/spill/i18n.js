@@ -19,6 +19,17 @@ const LANGUAGES = [
 ];
 
 const ENGLISH = {
+  'Kan kjøpes nå': 'Buy now',
+  'Eiendomstype': 'Property type',
+  'Ingen ledige aksjer innenfor rekkevidde og budsjett.': 'No available shares within range and budget.',
+  'Grunnleie per time etter ett minutt med papirarbeid': 'Base rent per hour after one minute of paperwork',
+  'Ekstra grunnleie per time': 'Additional base rent per hour',
+  'Tilbudet er endret. Sjekk pris og avstand.': 'Offer changed. Check price and distance.',
+  'Budet ville gitt deg mer enn 100 % eierskap.': 'This bid would bring your ownership above 100%.',
+  'Skylagring feilet. Logg ut likevel og risiker å miste siste fremgang?': 'Cloud save failed. Sign out anyway and risk losing recent progress?',
+  'Venter på posisjon …': 'Waiting for location …',
+  'Tillat posisjon i nettleseren og bruk HTTPS, eller velg testmodus.': 'Allow location access and use HTTPS, or choose test mode.',
+  'Fant ikke posisjonen. Prøv igjen eller velg testmodus.': 'Location unavailable. Retry or choose test mode.',
   // Navigation and shared controls
   'Portefølje': 'Portfolio', 'Imperiet': 'Empire', 'Skills': 'Skills', 'Kart': 'Map', 'Liste': 'List',
   'Megler': 'Agents', 'Auksjoner': 'Auctions', 'Mine oppføringer': 'My Listings', 'Mine bud': 'My Bids',
@@ -395,6 +406,7 @@ const ENGLISH = {
 };
 
 const EN_DYNAMIC = [
+  [/^GPS aktiv (.+)$/, 'GPS active $1'],
   [/^Venner bekreftet (.+) av (.+)$/, '$1 of $2 friends confirmed'],
   [/^Invitert (.+) av (.+)$/, '$1 of $2 friends invited'],
   [/^Invitasjon sendt · \+(.+) coins$/, 'Invite sent · +$1 coins'],

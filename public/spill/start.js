@@ -69,6 +69,9 @@ function enterGame() {
 }
 
 async function logOut() {
+  if (onlineAccountActive() && !await flushOnlineSave()) {
+    if (!confirm(translateText('Skylagring feilet. Logg ut likevel og risiker å miste siste fremgang?'))) return;
+  }
   await signOutOnline();
   state.loggedIn = false;
   save();

@@ -212,18 +212,21 @@ async function connectOnlinePlayer(user, requestedName = '') {
   if (saveError) throw saveError;
 
   const localCookieConsent = state.cookies;
+  // Manglende felt i skylagringen skal aldri arves fra forrige konto.
+  const player = restorePlayer(remote?.save_data);
+  if (!remote?.save_data?.locale) player.locale = state.locale;
+  Object.assign(state, player);
   NETWORK.user = user;
-  if (remote?.save_data && typeof remote.save_data === 'object') {
-    Object.assign(state, remote.save_data);
-  } else {
-    state.name = displayName;
-  }
+  NETWORK.lastSaveSignature = '';
   state.name = displayName;
   state.registered = true;
   state.loggedIn = true;
   state.cookies = Boolean(localCookieConsent);
 
   const walletLoaded = await refreshWallet(true);
+  accrue();
+  processAgents();
+  tickMarket();
   await touchOnlinePresence();
   clearInterval(NETWORK.presenceTimer);
   NETWORK.presenceTimer = setInterval(() => void touchOnlinePresence(), 45_000);
@@ -283,10 +286,11 @@ function onlineSaveSnapshot() {
 
 async function persistOnlineSave() {
   if (!NETWORK.client || !NETWORK.user) return false;
-  if (NETWORK.savePromise) {
+  while (NETWORK.savePromise) {
     try { await NETWORK.savePromise; } catch { /* retry below with a fresh snapshot */ }
   }
 
+  if (!NETWORK.user) return false;
   const { saveData, signature } = onlineSaveSnapshot();
   if (signature === NETWORK.lastSaveSignature) return true;
   const client = NETWORK.client;

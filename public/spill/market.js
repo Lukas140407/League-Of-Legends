@@ -30,7 +30,7 @@ function createAuction() {
 
 function botBid(auction) {
   if (auction.bidder === 'me') {
-    state.money += auction.mine;
+    receive(auction.mine);
     auction.mine = 0;
     toast(`Du ble overbydd på ${auction.place.name}. Pengene er tilbake.`);
   }
@@ -40,12 +40,16 @@ function botBid(auction) {
   auction.endsAt = Math.max(auction.endsAt, Date.now() + 8000);
 }
 
+function auctionFits(auction) {
+  return auction.share <= round3(1 - myShare(auction.place));
+}
+
 function placeBid(id) {
   const auction = state.auctions.find((a) => a.id === id);
   if (!auction || auction.bidder === 'me' || Date.now() >= auction.endsAt) return;
   const amount = nextBid(auction);
   if (state.money < amount) return toast('Du har ikke nok cash til å by.');
-  if (myShare(auction.place) >= 1) return toast('Du eier allerede hele eiendommen.');
+  if (!auctionFits(auction)) return toast('Budet ville gitt deg mer enn 100 % eierskap.');
   if (!state.owned[auction.place.id] && ownedList().length >= slots()) return toast('Ingen ledige plasser: oppgrader Magnet.');
   accrue();
   state.money -= amount;
@@ -59,17 +63,18 @@ function settleAuction(auction) {
   auction.done = true;
   if (!auction.joined) return;
   const won = auction.bidder === 'me';
-  const share = Math.min(auction.share, round3(1 - myShare(auction.place)));
-  if (won && share > 0) {
+  const share = auction.share;
+  const awarded = won && auctionFits(auction) && (state.owned[auction.place.id] || ownedList().length < slots());
+  if (awarded) {
     addShares(auction.place, share);
     addStat('won');
     notify('Du vant auksjonen', `${percent(share)} av ${auction.place.name} er din for ${kr(auction.bid)}.`);
     toast(`Du vant ${auction.place.name}!`);
   } else {
-    if (won) state.money += auction.mine;
+    if (won) receive(auction.mine);
     notify('Auksjonen er over', `Du fikk ikke ${auction.place.name}. Pengene er tilbake.`);
   }
-  state.bidHistory.unshift({ name: auction.place.name, bid: auction.bid, won: won && share > 0 });
+  state.bidHistory.unshift({ name: auction.place.name, bid: auction.bid, won: Boolean(awarded) });
   state.bidHistory.length = Math.min(state.bidHistory.length, 10);
 }
 
@@ -196,7 +201,7 @@ function renderAuctions() {
     high.textContent = kr(auction.bid);
     leader.textContent = auction.bidder === 'me' ? 'Deg ⭐' : `🤖 ${auction.bidder}`;
     bid.textContent = auction.bidder === 'me' ? 'Du leder' : `Gi bud · ${kr(nextBid(auction))}`;
-    bid.disabled = auction.bidder === 'me' || state.money < nextBid(auction);
+    bid.disabled = auction.bidder === 'me' || !auctionFits(auction) || state.money < nextBid(auction);
   }
 }
 
