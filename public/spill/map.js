@@ -296,7 +296,7 @@ function renderMap() {
   if (!source) return;
   const detailed = map.getZoom() >= 14;
   const center = map.getCenter().toArray();
-  const bounds = map.getBounds().pad(detailed ? 0.12 : 0.02);
+  const bounds = map.getBounds();
   const visible = new Map();
   if (detailed) {
     for (const p of ownedList()) {
