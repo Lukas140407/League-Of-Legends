@@ -10,7 +10,8 @@ the online-player list, and the server-owned coin wallet.
    it keeps existing account saves and imports each player's old coin balance
    into the new server wallet once. Re-run it when a new database function is
    added; the cash top-up popup requires `purchase_cash_topup`.
-   Cash top-ups are priced by the saved empire level and slider fill:
+   Each cash top-up is capped at the lower of remaining cash-container room
+   and `level × 5,000,000 kr`. Prices use saved empire level and slider fill:
    levels 1–5 use 5–40 coins, 6–10 use 40–150, 11–15 use 150–300, and 16–20
    use 300–600; the ceiling doubles every five levels after that.
 3. Check that the `player_wallets`, `coin_ledger`, `coin_packs`,

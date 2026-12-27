@@ -496,7 +496,7 @@ begin
     max_cost := least(2000000000::numeric, min_cost * 2);
   end if;
 
-  room := greatest(0, cash_cap - cash_now);
+  room := greatest(0, least(cash_cap - cash_now, empire_level * 5000000));
   if room < 1 then raise exception 'Cash container is full'; end if;
   cash_amount := case
     when fill_percent = 100 then floor(room)::bigint

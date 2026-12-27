@@ -234,8 +234,10 @@ input.cash-topup-slider { width: 100%; min-height: 28px; margin: 0; padding: 0; 
 .cash-topup-slider-labels { display: flex; justify-content: space-between; margin-top: -6px; color: var(--muted); font-size: 11px; }
 .cash-topup-max { align-self: flex-end; min-width: 82px; padding: 7px 12px; }
 .cash-topup-note { min-height: 18px; margin: 0; text-align: center; }
-.cash-topup-buy { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 50px; }
-.cash-topup-buy strong { padding: 5px 9px; border-radius: 99px; background: #0002; white-space: nowrap; }
+.cash-topup-price-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 13px; border: 1px solid color-mix(in srgb, var(--accent), var(--line) 55%); border-radius: 13px; background: color-mix(in srgb, var(--accent), var(--panel) 92%); }
+.cash-topup-price-row span { color: var(--muted); font-weight: 700; }
+.cash-topup-price-row strong { color: var(--accent); font-size: 17px; }
+.cash-topup-buy { width: 100%; min-height: 50px; }
 
 /* Shop */
 .vip-card { display: flex; flex-direction: column; gap: 4px; background: radial-gradient(ellipse at 100% 0, #dfbd7022, transparent 55%), linear-gradient(120deg, var(--panel), var(--panel-2)); color: var(--text); border: 1px solid color-mix(in srgb, var(--accent), transparent 35%); border-radius: 18px; padding: 14px; margin-bottom: 10px; text-align: left; }

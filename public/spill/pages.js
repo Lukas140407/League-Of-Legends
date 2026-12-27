@@ -44,7 +44,12 @@ function cashTopUpTier(playerLevel) {
   return { min, max: Math.min(2_000_000_000, min * 2) };
 }
 
-function cashTopUpQuote(fillPercent, room = Math.max(0, cashCap() - state.money), playerLevel = level()) {
+function cashTopUpRoom(playerLevel = level(), balance = state.money) {
+  const levelLimit = Math.max(1, Math.floor(playerLevel)) * 5_000_000;
+  return Math.max(0, Math.min(Math.floor(cashCap() - balance), levelLimit));
+}
+
+function cashTopUpQuote(fillPercent, room = cashTopUpRoom(), playerLevel = level()) {
   const percent = Math.max(0, Math.min(100, Math.floor(fillPercent)));
   if (!percent || room < 1) return { percent, amount: 0, cost: 0 };
   const amount = percent === 100 ? Math.floor(room) : Math.floor(room * percent / 100);
@@ -55,7 +60,8 @@ function cashTopUpQuote(fillPercent, room = Math.max(0, cashCap() - state.money)
 
 function openCashTopUp() {
   accrue();
-  const room = Math.max(0, Math.floor(cashCap() - state.money));
+  const playerLevel = level();
+  const room = cashTopUpRoom(playerLevel);
   sheet('Fyll på cash', (body) => {
     if (!room) {
       body.append(
@@ -87,23 +93,25 @@ function openCashTopUp() {
     sliderLabels.append(element('span', '', 'Lite'), element('span', '', 'Maks'));
 
     const costNote = element('p', 'note cash-topup-note', `Nivå ${level()} · prisen øker med valgt beløp.`);
-    const buy = button('', async () => {}, false, 'cash-topup-buy wide');
-    buy.append(element('span', '', 'Kjøp cash'), element('strong', 'cash-topup-cost', ''));
+    const priceRow = element('div', 'cash-topup-price-row');
+    priceRow.append(element('span', '', 'Kostnad'), element('strong', 'cash-topup-cost', ''));
+    const buy = button('Kjøp cash', async () => {}, false, 'cash-topup-buy wide');
 
     const updateQuote = () => {
-      const quote = cashTopUpQuote(Number(slider.value), room, level());
-      const tier = cashTopUpTier(level());
+      const currentLevel = level();
+      const quote = cashTopUpQuote(Number(slider.value), room, currentLevel);
+      const tier = cashTopUpTier(currentLevel);
       addBox.querySelector('.cash-topup-amount').textContent = kr(quote.amount);
       balanceBox.querySelector('.cash-topup-balance').textContent = kr(state.money + quote.amount);
       sliderHead.querySelector('.cash-topup-percent').textContent = `${quote.percent} %`;
-      buy.querySelector('.cash-topup-cost').textContent = `${quote.cost} coins`;
+      priceRow.querySelector('.cash-topup-cost').textContent = `${quote.cost} coins`;
       const walletUnavailable = onlineAccountActive() && !NETWORK.walletReady;
       buy.disabled = quote.amount < 1 || state.coins < quote.cost || walletUnavailable;
       costNote.textContent = translateText(walletUnavailable
         ? 'Serverens coin-konto er ikke klar ennå.'
         : state.coins < quote.cost
           ? `Du mangler ${quote.cost - state.coins} coins for dette beløpet.`
-          : `Nivå ${level()} · pris ${tier.min}–${tier.max} coins · maksgrense ${kr(cashCap())}.`);
+          : `Nivå ${currentLevel} · maks ${kr(room)} per påfyll · pris ${tier.min}–${tier.max} coins.`);
       return quote;
     };
 
@@ -149,6 +157,7 @@ function openCashTopUp() {
       sliderHead,
       slider,
       sliderLabels,
+      priceRow,
       maxButton,
       costNote,
       buy,
