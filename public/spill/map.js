@@ -24,6 +24,7 @@ let pickingAgent = null;
 let meMarker = null;
 let listFilter = 'alle';
 let listSignature = '';
+let nearbyAnchorKey = '';
 const markers = new Map();
 const agentMarkers = new Map();
 const MAX_HOUSE_FEATURES = 260;
@@ -429,7 +430,13 @@ function scan() {
       .sort((a, b) => distance(center, a.coords) - distance(center, b.coords))[0];
     if (close) {
       anchor = close;
-      nearby = findPlaces(close.coords);
+      const regionSignature = `${state.myRegion?.code ?? ''}:${Object.keys(state.regionCache ?? {}).length}`;
+      const key = `${close.kind}:${Math.round(close.coords[0] / CELL)}:${Math.round(close.coords[1] / CELL)}:${regionSignature}`;
+      if (key !== nearbyAnchorKey) {
+        nearby = findPlaces(close.coords);
+        nearbyAnchorKey = key;
+        listSignature = '';
+      }
     }
   }
   renderMap();
