@@ -26,6 +26,13 @@ let listFilter = 'alle';
 let listSignature = '';
 const markers = new Map();
 const agentMarkers = new Map();
+const MAX_HOUSE_FEATURES = 260;
+const MAX_DETAIL_MARKERS = 160;
+const MAX_OVERVIEW_PINS = 240;
+let houseLayerSignature = '';
+let declutterFrame = 0;
+let lastDeclutter = 0;
+let waveTimer = 0;
 
 const round3 = (x) => Math.round(x * 1000) / 1000;
 const arrivedAgents = () => state.agents.filter((a) => a.coords && a.arriveAt <= Date.now());
@@ -38,13 +45,18 @@ function propertyRegionAt(coords) {
   if (position && state.myRegion && distance(position, coords) <= 5000) return state.myRegion;
   const known = cityRegion(coords);
   if (known) return known;
-  const cached = Object.entries(state.regionCache ?? {})
-    .map(([key, region]) => {
-      const [lat, lng] = key.split(',').map(Number);
-      return { region, meters: geoDistance(coords, [lng, lat]) };
-    })
-    .sort((a, b) => a.meters - b.meters)[0];
-  return cached?.meters <= 5000 ? cached.region : null;
+  let closestRegion = null;
+  let closestMeters = Infinity;
+  for (const [key, region] of Object.entries(state.regionCache ?? {})) {
+    const [lat, lng] = key.split(',').map(Number);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    const meters = geoDistance(coords, [lng, lat]);
+    if (meters < closestMeters) {
+      closestMeters = meters;
+      closestRegion = region;
+    }
+  }
+  return closestMeters <= 5000 ? closestRegion : null;
 }
 
 function makeProperty(id, name, type, coords) {
@@ -283,15 +295,38 @@ function renderMap() {
   if (!source) return;
   const detailed = map.getZoom() >= 14;
   const center = map.getCenter().toArray();
+  const bounds = map.getBounds().pad(detailed ? 0.12 : 0.02);
   const visible = new Map();
   if (detailed) {
-    for (const p of ownedList()) if (distance(center, p.coords) < 1500) visible.set(p.id, p);
-    for (const p of nearby) visible.set(p.id, state.owned[p.id] ?? p);
+    for (const p of ownedList()) {
+      if (p.coords && bounds.contains(p.coords) && distance(center, p.coords) < 1500) visible.set(p.id, p);
+    }
+    for (const p of nearby) if (bounds.contains(p.coords)) visible.set(p.id, state.owned[p.id] ?? p);
   }
-  source.setData(collection([...visible.values()].flatMap(houseParts)));
+  const visibleProperties = [...visible.values()]
+    .sort((a, b) => distance(center, a.coords) - distance(center, b.coords))
+    .slice(0, MAX_HOUSE_FEATURES);
+  const signature = visibleProperties
+    .map((p) => `${p.id}:${p.coords[0]}:${p.coords[1]}:${state.owned[p.id]?.level ?? 0}:${p.color}`)
+    .sort()
+    .join('|');
+  if (signature !== houseLayerSignature) {
+    source.setData(collection(visibleProperties.flatMap(houseParts)));
+    houseLayerSignature = signature;
+  }
 
   // Zoomet langt ut vises eiendommene dine som små nåler
-  const wanted = new Map((detailed ? [...visible.values()] : ownedList()).map((p) => [`${detailed ? 'p' : 'pin'}:${p.id}`, p]));
+  const markerLimit = detailed ? MAX_DETAIL_MARKERS : MAX_OVERVIEW_PINS;
+  const markerCandidates = detailed
+    ? visibleProperties
+    : ownedList().filter((p) => p.coords && bounds.contains(p.coords));
+  const selected = markerCandidates.find((p) => p.id === selectedId);
+  const ranked = markerCandidates
+    .filter((p) => p.id !== selectedId)
+    .sort((a, b) => distance(center, a.coords) - distance(center, b.coords))
+    .slice(0, markerLimit - (selected ? 1 : 0));
+  const limitedMarkers = selected ? [selected, ...ranked] : ranked;
+  const wanted = new Map(limitedMarkers.map((p) => [`${detailed ? 'p' : 'pin'}:${p.id}`, p]));
   for (const [key, marker] of markers) {
     if (!wanted.has(key)) {
       marker.remove();
@@ -332,6 +367,16 @@ function declutter() {
   }
 }
 
+function scheduleDeclutter() {
+  if (declutterFrame) return;
+  declutterFrame = requestAnimationFrame((time) => {
+    declutterFrame = 0;
+    if (view.page !== 'map' || view.tab !== 'map' || time - lastDeclutter < 50) return;
+    lastDeclutter = time;
+    declutter();
+  });
+}
+
 function circle([lng, lat], meters, opacity = 1) {
   const y = meters / 111320;
   const x = y / Math.cos((lat * Math.PI) / 180);
@@ -348,13 +393,21 @@ function drawRange() {
 }
 
 const WAVE_MS = 8000;
-let lastWave = 0;
-function animateWave(time) {
-  requestAnimationFrame(animateWave);
-  if (!position || view.page !== 'map' || view.tab !== 'map' || time - lastWave < 33) return;
-  lastWave = time;
-  const progress = (time / WAVE_MS) % 1;
+function drawWave() {
+  if (!position || view.page !== 'map' || view.tab !== 'map' || document.hidden) return;
+  const progress = (performance.now() / WAVE_MS) % 1;
   map.getSource('wave')?.setData(collection([circle(position, Math.max(1, progress * reach()), 1 - progress)]));
+}
+
+function syncWaveAnimation() {
+  const shouldRun = Boolean(position && view.page === 'map' && view.tab === 'map' && !document.hidden && map.isStyleLoaded() && map.getSource('wave'));
+  if (shouldRun && !waveTimer) {
+    drawWave();
+    waveTimer = setInterval(drawWave, 50);
+  } else if (!shouldRun && waveTimer) {
+    clearInterval(waveTimer);
+    waveTimer = 0;
+  }
 }
 
 function addRangeLayers() {
@@ -365,7 +418,7 @@ function addRangeLayers() {
   add('reach-line', 'reach', 'line', { 'line-color': '#2563eb', 'line-width': 3 });
   add('view-line', 'view', 'line', { 'line-color': '#475569', 'line-width': 2, 'line-dasharray': [3, 3] });
   add('wave-line', 'wave', 'line', { 'line-color': '#2563eb', 'line-width': 4, 'line-opacity': ['get', 'opacity'] });
-  requestAnimationFrame(animateWave);
+  syncWaveAnimation();
 }
 
 function scan() {
@@ -393,6 +446,7 @@ function setPosition(coords) {
   const first = !position;
   const moved = first || distance(position, coords) > 500;
   position = coords;
+  syncWaveAnimation();
   if (!meMarker) {
     const node = element('div', '', state.figure);
     meMarker = new maplibregl.Marker({ element: node, anchor: 'bottom' }).setLngLat(coords).addTo(map);
@@ -658,6 +712,7 @@ LIVE.map = (tab) => {
 
 function onPageShown() {
   map.resize();
+  syncWaveAnimation();
   if (view.page === 'map' && view.tab !== 'agents') {
     $('start').hidden = Boolean(position) || testMode || Boolean(pickingAgent);
     scan();
@@ -707,8 +762,9 @@ function setupMap() {
     }
   });
   map.on('moveend', scan);
-  map.on('move', declutter);
+  map.on('move', scheduleDeclutter);
   map.once('idle', scan);
+  document.addEventListener('visibilitychange', syncWaveAnimation);
 
   document.addEventListener(
     'keydown',
