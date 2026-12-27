@@ -188,7 +188,7 @@ const TICKETS = [[5, 50, '#b45309'], [10, 90, '#94a3b8'], [24, 200, '#eab308']];
 const REWARDS = [{ coins: 25 }, { cash: 500_000 }, { coins: 40 }, { cash: 1_000_000 }, { coins: 60 }, { boost: 1 }, { coins: 150 }];
 
 const SEASONS = [
-  { months: [11, 0, 1], name: 'Vinterfest', icon: '❄️', css: 'linear-gradient(120deg, #1e3a8a, #0ea5e9)' },
+  { months: [11, 0, 1], name: 'Vinterfest', icon: '🎁', css: 'linear-gradient(120deg, #1e3a8a, #0ea5e9)' },
   { months: [2, 3, 4], name: 'Vårslipp', icon: '🌱', css: 'linear-gradient(120deg, #166534, #84cc16)' },
   { months: [5, 6, 7], name: 'Sommerfest', icon: '☀️', css: 'linear-gradient(120deg, #c2410c, #facc15)' },
   { months: [8, 9, 10], name: 'Høstjakt', icon: '🍂', css: 'linear-gradient(120deg, #7c2d12, #d97706)' },

@@ -57,7 +57,7 @@ function freshState() {
     agents: [{ id: 'a1', name: AGENT_NAMES[0], place: '', coords: null, arriveAt: 0, announced: true }],
     auctions: [], listings: [], bidHistory: [],
     inbox: [], regionCache: {}, myRegion: null,
-    settings: { light: false, snow: true },
+    settings: { light: false },
   };
 }
 

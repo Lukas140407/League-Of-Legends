@@ -134,31 +134,6 @@ function setupShell() {
 
 function applySettings() {
   document.body.classList.toggle('light', state.settings.light);
-  $('snow').hidden = !(state.settings.snow && [11, 0, 1].includes(new Date().getMonth()));
-}
-
-function setupSnow() {
-  const canvas = $('snow');
-  const context = canvas.getContext('2d');
-  const flakes = Array.from({ length: 25 }, () => ({ x: Math.random(), y: Math.random(), size: 1 + Math.random() * 2.5, speed: 0.02 + Math.random() * 0.04, drift: Math.random() * 6 }));
-  let last = 0;
-  const draw = (time) => {
-    requestAnimationFrame(draw);
-    if (canvas.hidden || time - last < 40) return;
-    const seconds = Math.min(0.1, (time - last) / 1000);
-    last = time;
-    if (canvas.width !== innerWidth || canvas.height !== innerHeight) Object.assign(canvas, { width: innerWidth, height: innerHeight });
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    context.fillStyle = state.settings.light ? '#93c5fd' : '#ffffff';
-    for (const flake of flakes) {
-      flake.y = (flake.y + flake.speed * seconds * 2) % 1;
-      context.globalAlpha = 0.35;
-      context.beginPath();
-      context.arc(flake.x * canvas.width + Math.sin(time / 1000 + flake.drift) * 12, flake.y * canvas.height, flake.size, 0, Math.PI * 2);
-      context.fill();
-    }
-  };
-  requestAnimationFrame(draw);
 }
 
 function tick() {
@@ -187,7 +162,6 @@ setupEdit();
 setupShell();
 setupAuth();
 setupTranslations();
-setupSnow();
 applySettings();
 accrue();
 processAgents();

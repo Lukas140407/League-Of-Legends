@@ -65,14 +65,32 @@ function openRewards() {
   sheet('Daglige belønninger', (body) => {
     const claimed = state.lastDaily === today();
     const day = rewardDay();
-    if (claimed) body.append(countdown(periodEnd('day'), 'Neste belønning om '));
-    body.append(
-      ...REWARDS.map((reward, i) => {
-        const done = i < day || (i === day && claimed);
-        const actions = i === day && !claimed ? [['Hent', claimReward]] : [];
-        return row(done ? '✅' : '🎁', `Dag ${i + 1}`, rewardText(reward), ...actions);
-      }),
+    const hero = element('div', 'daily-reward-hero');
+    const heroCopy = element('div', 'daily-reward-copy');
+    heroCopy.append(
+      element('span', 'daily-reward-kicker', 'Daglig belønning'),
+      element('strong', 'daily-reward-title', claimed ? 'Hentet i dag' : `Dag ${day + 1} er klar!`),
+      element('span', 'daily-reward-next', claimed ? 'Kom tilbake i morgen for neste belønning.' : `Dagens premie: ${rewardText(REWARDS[day])}`),
     );
+    hero.append(element('span', 'daily-reward-gift', '🎁'), heroCopy);
+
+    const grid = element('div', 'daily-reward-grid');
+    grid.append(...REWARDS.map((reward, i) => {
+      const done = i < day || (i === day && claimed);
+      const current = i === day && !claimed;
+      const rewardIcon = done ? '✓' : reward.coins ? '🪙' : reward.cash ? '💵' : '⚡';
+      const tile = element('div', `daily-reward-day${done ? ' is-claimed' : ''}${current ? ' is-current' : ''}${!done && !current ? ' is-upcoming' : ''}${i === 6 ? ' is-final' : ''}`);
+      tile.append(
+        element('span', 'daily-reward-label', `Dag ${i + 1}`),
+        element('span', 'daily-reward-icon', rewardIcon),
+        element('strong', 'daily-reward-value', done ? 'Hentet ✓' : rewardText(reward)),
+      );
+      return tile;
+    }));
+
+    body.append(hero, grid);
+    if (claimed) body.append(countdown(periodEnd('day'), 'Neste belønning om '));
+    else body.append(button('Hent daglig bonus', claimReward, false, 'daily-reward-claim'));
   });
 }
 
@@ -648,7 +666,6 @@ RENDER.about = () => {
     group('Innstillinger',
       setting('Språk', LANGUAGE_INFO(state.locale).native, openLanguagePicker),
       setting('Lys modus', state.settings.light ? 'På' : 'Av', toggle('light')),
-      setting('Snøeffekter', state.settings.snow ? 'På' : 'Av', toggle('snow')),
       setting('Konto', 'Logg ut', logOut)),
     group('Annet',
       button('Vilkår for bruk', () => showInfo('rules'), false, 'outline'),
